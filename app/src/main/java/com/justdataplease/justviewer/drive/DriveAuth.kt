@@ -12,26 +12,34 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
+import com.justdataplease.justviewer.data.DriveUser
 import kotlinx.coroutines.tasks.await
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
 
+/** What a sign-in is for: each Google permission is asked for the first time it is needed. */
+enum class Access { Drive, Storage }
+
 sealed interface AuthStep {
-    data class Granted(val email: String?) : AuthStep
+    data class Granted(val email: String?, val user: DriveUser?) : AuthStep
     data class NeedsConsent(val intent: PendingIntent) : AuthStep
     data class Failed(val message: String) : AuthStep
 }
 
 /**
- * Read-only Google Drive access through Google Play services' authorization client. Google matches the
- * request to an Android OAuth client by package name and signing certificate, so no client id is embedded.
+ * Read-only Google Drive and Cloud Storage access through Google Play services' authorization client. Google matches
+ * the request to an Android OAuth client by package name and signing certificate, so no client id is embedded.
  */
 class DriveAuth(private val context: Context) {
     private val client = Identity.getAuthorizationClient(context)
 
     /** The Google account in use, or null to let Google ask. */
     @Volatile var account: String? = null
+
+    /** Permissions this account has already given; later requests keep asking for them. */
+    @Volatile var drive = false
+    @Volatile var storage = false
 
     /** True once Google wants the user to confirm again; background calls then stop until they reconnect. */
     @Volatile var needsConsent = false
@@ -40,48 +48,63 @@ class DriveAuth(private val context: Context) {
     @Volatile private var token: String? = null
     @Volatile private var tokenTime = 0L
 
-    private fun request(): AuthorizationRequest = AuthorizationRequest.builder()
-        .setRequestedScopes(listOf(Scope(DRIVE_READONLY), Scope("email"), Scope("profile")))
-        .apply { account?.let { setAccount(Account(it, "com.google")) } }
-        .build()
+    private fun request(add: Access?): AuthorizationRequest {
+        val scopes = mutableListOf(Scope("email"), Scope("profile"))
+        if (drive || add == Access.Drive) scopes += Scope(DRIVE_READONLY)
+        if (storage || add == Access.Storage) scopes += Scope(STORAGE_READONLY)
+        return AuthorizationRequest.builder()
+            .setRequestedScopes(scopes)
+            .apply { account?.let { setAccount(Account(it, "com.google")) } }
+            .build()
+    }
 
-    suspend fun authorize(): AuthStep = try {
-        accept(client.authorize(request()).await())
+    /** Signs in, adding [add] to what the account has already allowed (null just renews access). */
+    suspend fun authorize(add: Access? = null): AuthStep = try {
+        accept(client.authorize(request(add)).await(), add)
     } catch (e: ApiException) {
         AuthStep.Failed(describe(e))
     } catch (e: Exception) {
         AuthStep.Failed(e.message ?: "Couldn't reach Google.")
     }
 
-    fun fromConsent(data: Intent?): AuthStep = try {
-        accept(client.getAuthorizationResultFromIntent(data))
+    fun fromConsent(data: Intent?, add: Access?): AuthStep = try {
+        accept(client.getAuthorizationResultFromIntent(data), add)
     } catch (e: ApiException) {
         AuthStep.Failed(describe(e))
     }
 
-    private fun accept(result: AuthorizationResult): AuthStep {
+    private fun accept(result: AuthorizationResult, add: Access?): AuthStep {
         if (result.hasResolution()) {
-            needsConsent = true
+            // Asking for a new permission must not stop the access already given from refreshing.
+            if (add == null) needsConsent = true
             return result.pendingIntent?.let { AuthStep.NeedsConsent(it) } ?: AuthStep.Failed("Google asked for confirmation but gave no screen.")
         }
         val granted = result.grantedScopes.orEmpty()
-        val fresh = result.accessToken
-        if (fresh == null || DRIVE_READONLY !in granted) return AuthStep.Failed("Google Drive access wasn't granted.")
+        val fresh = result.accessToken ?: return AuthStep.Failed("Google didn't return access.")
+        if (DRIVE_READONLY in granted) drive = true
+        if (STORAGE_READONLY in granted) storage = true
+        when (add) {
+            Access.Drive -> if (DRIVE_READONLY !in granted) return AuthStep.Failed("Google Drive access wasn't granted.")
+            Access.Storage -> if (STORAGE_READONLY !in granted) return AuthStep.Failed("Cloud Storage access wasn't granted.")
+            null -> Unit
+        }
         token = fresh
         tokenTime = System.currentTimeMillis()
         needsConsent = false
-        val email = result.toGoogleSignInAccount()?.email
-        if (email != null) account = email
-        return AuthStep.Granted(email)
+        val signIn = result.toGoogleSignInAccount()
+        signIn?.email?.let { account = it }
+        val user = signIn?.email?.let { DriveUser(signIn.displayName.orEmpty(), it, signIn.photoUrl?.toString()) }
+        return AuthStep.Granted(signIn?.email, user)
     }
 
-    /** A valid token for network threads, refreshed silently when it is old; null when consent is needed. */
+    /** A valid token for network threads, refreshed silently when it is old; null before any sign-in or when consent is needed. */
     fun currentToken(): String? {
+        if (!drive && !storage) return null
         token?.takeIf { System.currentTimeMillis() - tokenTime < TOKEN_AGE_MS }?.let { return it }
         return refresh(stale = null)
     }
 
-    /** Drops a token that Drive rejected and fetches a new one. Never call on the main thread. */
+    /** Drops a token that Google rejected and fetches a new one. Never call on the main thread. */
     @Synchronized
     fun refresh(stale: String?): String? {
         if (stale != null && stale == token) {
@@ -89,8 +112,8 @@ class DriveAuth(private val context: Context) {
             token = null
         }
         token?.takeIf { System.currentTimeMillis() - tokenTime < TOKEN_AGE_MS }?.let { return it }
-        if (needsConsent) return null
-        val result = runCatching { Tasks.await(client.authorize(request()), 30, TimeUnit.SECONDS) }.getOrNull() ?: return null
+        if (needsConsent || (!drive && !storage)) return null
+        val result = runCatching { Tasks.await(client.authorize(request(null)), 30, TimeUnit.SECONDS) }.getOrNull() ?: return null
         if (result.hasResolution()) {
             needsConsent = true
             return null
@@ -106,6 +129,8 @@ class DriveAuth(private val context: Context) {
         old?.let { runCatching { GoogleAuthUtil.clearToken(context, it) } }
         token = null
         account = null
+        drive = false
+        storage = false
         needsConsent = false
         return old
     }
@@ -120,16 +145,25 @@ class DriveAuth(private val context: Context) {
 
     companion object {
         const val DRIVE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
+        const val STORAGE_READONLY = "https://www.googleapis.com/auth/devstorage.read_only"
         private const val TOKEN_AGE_MS = 45 * 60 * 1000L
     }
 }
 
-/** Adds the Drive token to Google API and thumbnail requests, and retries once with a fresh token on 401. */
+/**
+ * Adds the token to Google API, thumbnail and Cloud Storage requests, and retries once with a fresh token on 401.
+ * Cloud Storage only gets it once that access is allowed, so public buckets keep working anonymously.
+ */
 class AuthInterceptor(private val auth: DriveAuth) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val host = request.url.host
-        if (host != "www.googleapis.com" && !host.endsWith(".googleusercontent.com")) return chain.proceed(request)
+        val wanted = when {
+            host == "storage.googleapis.com" -> auth.storage
+            host == "www.googleapis.com" || host.endsWith(".googleusercontent.com") -> auth.drive
+            else -> false
+        }
+        if (!wanted) return chain.proceed(request)
         val token = auth.currentToken() ?: return chain.proceed(request)
         val response = chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").build())
         if (response.code != 401) return response

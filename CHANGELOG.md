@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 (versionCode 2), 30 October 2026
+
+- Google Cloud Storage as a second source: "Open Google Cloud Storage" on the start screen and a Cloud Storage tab in the
+  folder picker. Enter a bucket or `gs://` path or list a project's buckets, browse prefixes, open one as the library.
+- Read-only Cloud Storage access is asked for only when first needed; public buckets work without it. Settings shows and
+  grants Drive and Cloud Storage access separately.
+- Previews made on the phone: embedded EXIF thumbnails via one range read, shrunk originals, and video frames.
+- Photo details (camera date, camera, settings, place) read from each Cloud Storage JPEG on Wi-Fi, kept across rescans.
+- Videos stream from Cloud Storage; share and save work as for Drive.
+- 27 unit tests (9 new for Cloud Storage paths, listings, folders and errors).
+
 ## 0.1.0 (versionCode 1), 30 October 2026
 
 First release.

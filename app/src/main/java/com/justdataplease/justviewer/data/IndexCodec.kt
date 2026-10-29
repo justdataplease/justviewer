@@ -42,6 +42,7 @@ object IndexCodec {
         m.focalLength?.let { put("fl", it.toDouble()) }
         m.latitude?.let { put("la", it) }
         m.longitude?.let { put("lo", it) }
+        if (m.metadataRead) put("mr", true)
     }
 
     private fun decodeMedia(o: JSONObject) = Media(
@@ -68,6 +69,7 @@ object IndexCodec {
         focalLength = o.num("fl")?.toFloat(),
         latitude = o.num("la"),
         longitude = o.num("lo"),
+        metadataRead = o.optBoolean("mr"),
     )
 
     private fun JSONObject.str(key: String): String? = if (has(key) && !isNull(key)) getString(key) else null

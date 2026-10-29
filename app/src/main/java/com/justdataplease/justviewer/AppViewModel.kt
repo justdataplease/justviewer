@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -28,12 +29,22 @@ import com.justdataplease.justviewer.data.LibraryIndex
 import com.justdataplease.justviewer.data.Media
 import com.justdataplease.justviewer.data.Memory
 import com.justdataplease.justviewer.demo.DemoDrive
+import com.justdataplease.justviewer.drive.Access
 import com.justdataplease.justviewer.drive.AuthStep
 import com.justdataplease.justviewer.drive.DriveSource
+import com.justdataplease.justviewer.drive.FolderLocation
+import com.justdataplease.justviewer.drive.MediaSource
+import com.justdataplease.justviewer.gcs.GcsApi
+import com.justdataplease.justviewer.gcs.GcsThumbs
+import com.justdataplease.justviewer.gcs.PhotoExif
 import com.justdataplease.justviewer.drive.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +52,8 @@ import okhttp3.FormBody
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface AlbumKey {
     val title: String
@@ -55,7 +68,8 @@ sealed interface AlbumKey {
 sealed interface Route {
     data object Welcome : Route
     data object Home : Route
-    data class Picker(val firstRun: Boolean) : Route
+    /** [cloudStorage] opens the picker on Cloud Storage instead of Google Drive. */
+    data class Picker(val firstRun: Boolean, val cloudStorage: Boolean = false) : Route
     data class AlbumView(val album: AlbumKey) : Route {
         /** Kept with the route so the album keeps its scroll position under the viewer. */
         val grid = LazyGridState()
@@ -80,6 +94,25 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var demo by mutableStateOf(prefs.demo)
         private set
     val drive: DriveSource get() = if (demo) services.demo else services.driveApi
+    val gcs: GcsApi get() = services.gcs
+
+    fun sourceOf(ref: FolderRef): MediaSource = if (ref.isGcs) services.gcs else drive
+    fun sourceOf(item: Media): MediaSource = if (item.isGcs) services.gcs else drive
+    fun sourceOf(location: FolderLocation): MediaSource = when (location) {
+        is FolderLocation.Children -> sourceOf(location.folder)
+        is FolderLocation.Buckets -> services.gcs
+        else -> drive
+    }
+    fun mediaUrl(item: Media): String = sourceOf(item).mediaUrl(item)
+
+    /** Google permissions given so far. */
+    var driveAllowed by mutableStateOf(prefs.driveAllowed)
+        private set
+    var storageAllowed by mutableStateOf(prefs.storageAllowed)
+        private set
+    private var pendingAccess: Access? = null
+    var gcsProject by mutableStateOf(prefs.gcsProject)
+        private set
 
     val routes = mutableStateListOf<Route>()
     val route: Route get() = routes.last()
@@ -119,6 +152,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var scanError by mutableStateOf<String?>(null)
         private set
     var includeSubfolders by mutableStateOf(prefs.includeSubfolders)
+        private set
+    var readPhotoDetails by mutableStateOf(prefs.readPhotoDetails)
+        private set
+
+    /** Progress of reading dates and camera details from Cloud Storage JPEGs. */
+    var detailsDone by mutableIntStateOf(0)
+        private set
+    var detailsTotal by mutableIntStateOf(0)
         private set
 
     var favorites by mutableStateOf(prefs.favorites)
@@ -162,6 +203,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private var deriveJob: Job? = null
     private var searchJob: Job? = null
     private var transferJob: Job? = null
+    private var detailsJob: Job? = null
 
     init {
         when {
@@ -202,10 +244,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // ---- Google account
 
-    fun connect() {
+    /** Signs in for [access]: Drive from "Connect Google Drive", Cloud Storage from "Open Google Cloud Storage". */
+    fun connect(access: Access = Access.Drive) {
         connecting = true
         authError = null
-        viewModelScope.launch { onAuth(services.auth.authorize()) }
+        pendingAccess = access
+        viewModelScope.launch { onAuth(services.auth.authorize(add = access)) }
     }
 
     fun reconnect() {
@@ -213,6 +257,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (intent != null) {
             reconnectIntent = null
             connecting = true
+            pendingAccess = null
             consent = intent
         } else connect()
     }
@@ -222,19 +267,28 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun onConsentResult(data: Intent?) {
-        onAuth(services.auth.fromConsent(data))
+        onAuth(services.auth.fromConsent(data, pendingAccess))
     }
 
     /** A different Google account was picked: start over with that account's Drive. */
     fun switchAccount(email: String) {
         if (email == prefs.account) return
+        val access = if (driveAllowed) Access.Drive else Access.Storage
         services.auth.signOut()
         services.auth.account = email
         prefs.account = email
+        rememberAccess()
         resetLibrary()
         routes.clear()
         routes += Route.Welcome
-        connect()
+        connect(access)
+    }
+
+    private fun rememberAccess() {
+        driveAllowed = services.auth.drive
+        storageAllowed = services.auth.storage
+        prefs.driveAllowed = driveAllowed
+        prefs.storageAllowed = storageAllowed
     }
 
     private fun onAuth(step: AuthStep) {
@@ -245,21 +299,35 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 authError = step.message
             }
             is AuthStep.Granted -> viewModelScope.launch {
-                val fetched = runCatching { drive.user() }
+                val access = pendingAccess
+                pendingAccess = null
+                rememberAccess()
+                // Drive knows the account's name and picture; a Cloud Storage-only sign-in has Google's sign-in details.
+                val fetched = if (services.auth.drive && !demo) runCatching { drive.user() } else Result.success(step.user)
                 connecting = false
                 fetched.onFailure { authError = it.message }
-                val signedIn = fetched.getOrNull() ?: return@launch
+                val signedIn = fetched.getOrNull() ?: step.user
+                if (signedIn == null && fetched.isFailure) return@launch
                 needsReconnect = false
-                user = signedIn
-                prefs.user = signedIn
-                val email = step.email ?: signedIn.email
-                prefs.account = email
-                services.auth.account = email
-                if (route is Route.Welcome) {
-                    routes.clear()
-                    routes += Route.Home
-                    folder?.let { loadLibrary(it, force = true) } ?: routes.add(Route.Picker(firstRun = true))
-                } else folder?.let { refresh() }
+                if (!demo && signedIn != null) {
+                    user = signedIn
+                    prefs.user = signedIn
+                }
+                (step.email ?: signedIn?.email)?.let {
+                    prefs.account = it
+                    services.auth.account = it
+                }
+                when {
+                    route is Route.Welcome -> {
+                        routes.clear()
+                        routes += Route.Home
+                        folder?.let { loadLibrary(it, force = true) }
+                            ?: routes.add(Route.Picker(firstRun = true, cloudStorage = access == Access.Storage))
+                    }
+                    access == null -> folder?.let { refresh() }
+                    access == Access.Storage -> message = "Cloud Storage access allowed"
+                    else -> message = "Google Drive connected"
+                }
             }
         }
     }
@@ -294,6 +362,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             app.imageLoader.memoryCache?.clear()
             prefs.clearAccount()
+            rememberAccess()
             demo = false
             user = null
             needsReconnect = false
@@ -340,7 +409,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             if (cached != null) applyIndex(cached)
             val stale = cached == null || System.currentTimeMillis() - cached.scannedAt > STALE_MS ||
                 cached.includeSubfolders != includeSubfolders
-            if (force || stale) refresh()
+            if (force || stale) refresh() else startDetails()
         }
     }
 
@@ -351,21 +420,117 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             scanning = true
             scanError = null
             scanFound = 0
+            detailsJob?.cancel()
             try {
-                val fresh = withContext(Dispatchers.IO) { drive.scan(ref, includeSubfolders) { scanFound = it } }
+                val scanned = withContext(Dispatchers.IO) { sourceOf(ref).scan(ref, includeSubfolders) { scanFound = it } }
                 if (folder?.id == ref.id) {
+                    val fresh = keepReadDetails(scanned)
                     applyIndex(fresh)
                     withContext(Dispatchers.IO) { services.indexStore.save(fresh) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                scanError = e.message ?: "Couldn't read Google Drive."
+                scanError = e.message ?: "Couldn't read the folder."
                 if (services.auth.needsConsent) needsReconnect = true
             } finally {
                 scanning = false
             }
+            startDetails()
         }
+    }
+
+    /** A rescan lists Cloud Storage objects afresh; details already read stay with unchanged objects. */
+    private fun keepReadDetails(fresh: LibraryIndex): LibraryIndex {
+        val old = index?.takeIf { it.root.id == fresh.root.id && fresh.root.isGcs } ?: return fresh
+        val known = old.items.filter { it.metadataRead }.associateBy { it.id }
+        if (known.isEmpty()) return fresh
+        return fresh.copy(items = fresh.items.map { n -> known[n.id]?.takeIf { it.modifiedAt == n.modifiedAt } ?: n })
+    }
+
+    private fun needsDetails(item: Media) = item.isGcs && !item.metadataRead && item.mimeType == "image/jpeg"
+
+    fun changeReadPhotoDetails(on: Boolean) {
+        readPhotoDetails = on
+        prefs.readPhotoDetails = on
+        if (on) startDetails() else {
+            detailsJob?.cancel()
+            detailsTotal = 0
+        }
+    }
+
+    /**
+     * Reads the first 96 KB of each Cloud Storage JPEG for its camera date, camera, place and embedded thumbnail.
+     * Results land in the library in batches, so the timeline doesn't jump with every photo.
+     */
+    private fun startDetails() {
+        detailsJob?.cancel()
+        val current = index ?: return
+        if (!current.root.isGcs || !readPhotoDetails) return
+        // About 96 KB per photo adds up; wait for Wi-Fi (the next open or refresh starts it again).
+        if (app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false) return
+        val todo = current.items.filter(::needsDetails)
+        if (todo.isEmpty()) return
+        detailsJob = viewModelScope.launch {
+            detailsTotal = todo.size
+            detailsDone = 0
+            val counter = AtomicInteger()
+            val results = ConcurrentHashMap<String, Media>()
+            val gate = Semaphore(4)
+            val flusher = launch {
+                while (true) {
+                    delay(20_000)
+                    flushDetails(current.root.id, results)
+                }
+            }
+            try {
+                todo.map { item ->
+                    launch(Dispatchers.IO) {
+                        gate.withPermit {
+                            // A failed read is left for next time; a photo without EXIF is marked read.
+                            val head = runCatching { services.gcs.head(item) }.getOrNull() ?: return@withPermit
+                            val details = PhotoExif.read(head)
+                            details?.thumbnail?.let { GcsThumbs.store(app.imageLoader, item, it) }
+                            results[item.id] = PhotoExif.apply(item, details)
+                            detailsDone = counter.incrementAndGet()
+                        }
+                    }
+                }.joinAll()
+            } finally {
+                flusher.cancel()
+                withContext(NonCancellable) { flushDetails(current.root.id, results) }
+                detailsTotal = 0
+            }
+        }
+    }
+
+    private suspend fun flushDetails(rootId: String, results: ConcurrentHashMap<String, Media>) {
+        if (results.isEmpty()) return
+        val batch = HashMap(results)
+        batch.keys.forEach { results.remove(it) }
+        val current = index?.takeIf { it.root.id == rootId } ?: return
+        val updated = current.copy(items = current.items.map { batch[it.id] ?: it })
+        applyIndex(updated)
+        withContext(Dispatchers.IO) { services.indexStore.save(updated) }
+    }
+
+    /** The photo with its EXIF details, read now if the background pass hasn't reached it (Info sheet). */
+    suspend fun details(item: Media): Media {
+        if (!needsDetails(item)) return item
+        val head = runCatching { services.gcs.head(item) }.getOrNull() ?: return item
+        val details = withContext(Dispatchers.Default) { PhotoExif.read(head) }
+        val updated = PhotoExif.apply(item, details)
+        index?.takeIf { i -> i.items.any { it.id == item.id } }?.let { i ->
+            val next = i.copy(items = i.items.map { if (it.id == item.id) updated else it })
+            applyIndex(next)
+            withContext(Dispatchers.IO) { services.indexStore.save(next) }
+        }
+        return updated
+    }
+
+    fun rememberProject(project: String) {
+        gcsProject = project
+        prefs.gcsProject = project
     }
 
     fun changeIncludeSubfolders(on: Boolean) {
@@ -381,6 +546,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun resetLibrary() {
         scanJob?.cancel()
+        detailsJob?.cancel()
+        detailsTotal = 0
         folder = null
         recentFolders = emptyList()
         index = null
@@ -431,6 +598,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun folderPathOf(item: Media): String {
+        if (item.isGcs) return item.folderId?.trimEnd('/').orEmpty()
         val i = index ?: return ""
         val folder = item.folderId?.let { i.folders[it] } ?: return i.root.name
         val inside = Library.folderPath(folder.parentId, i)
@@ -457,7 +625,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             searchingDrive = true
             try {
                 delay(400)
-                val ids = drive.contentSearch(words, root)
+                val ids = sourceOf(root).contentSearch(words, root)
                 val known = local.mapTo(HashSet()) { it.id }
                 val extra = all.filter { it.id in ids && it.id !in known && it.id !in archived }
                 if (extra.isNotEmpty()) searchResults = local + extra
@@ -507,7 +675,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             var before = 0L
             items.forEachIndexed { i, item ->
                 val file = File(File(dir, i.toString()).apply { mkdirs() }, safeName(item.name))
-                file.outputStream().use { out -> drive.download(item, out) { progress(before + it) } }
+                file.outputStream().use { out -> sourceOf(item).download(item, out) { progress(before + it) } }
                 before += file.length()
                 uris += FileProvider.getUriForFile(app, "${app.packageName}.files", file)
             }
@@ -566,7 +734,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = e.message ?: "Couldn't download from Google Drive."
+                message = e.message ?: "Couldn't download the file."
             } finally {
                 transferLabel = null
             }
@@ -589,7 +757,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             ?: resolver.insert(MediaStore.Downloads.getContentUri(volume), values(Environment.DIRECTORY_DOWNLOADS))
             ?: throw IOException("Couldn't create a file on this phone.")
         try {
-            (resolver.openOutputStream(uri) ?: throw IOException("Couldn't write to this phone.")).use { drive.download(item, it, onBytes) }
+            (resolver.openOutputStream(uri) ?: throw IOException("Couldn't write to this phone.")).use { sourceOf(item).download(item, it, onBytes) }
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Throwable) {
             resolver.delete(uri, null, null)

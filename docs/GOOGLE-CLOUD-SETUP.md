@@ -1,7 +1,8 @@
 # Google Cloud setup
 
-JustViewer reads Google Drive with the restricted `https://www.googleapis.com/auth/drive.readonly` scope, plus `email`
-and `profile`. Google Play services issues the token; Google finds the app's OAuth client by package name and SHA-1, so
+JustViewer reads Google Drive with the restricted `https://www.googleapis.com/auth/drive.readonly` scope and Cloud
+Storage with `https://www.googleapis.com/auth/devstorage.read_only`, plus `email` and `profile`. Each storage scope is
+requested only when the user first opens that source. Google Play services issues the token; Google finds the app's OAuth client by package name and SHA-1, so
 no client id is compiled into the app.
 
 ## Current setup (30 October 2026)
@@ -22,6 +23,17 @@ Its password is in `artifacts/suite/signing/justviewer/private-signing.json` (lo
 
 A Firebase project `justviewer-app` (number 453508239687) was also created while setting this up. It is not used.
 
+## Cloud Storage
+
+- The **Cloud Storage API** is on by default in Google Cloud projects; if the app says it isn't switched on, enable
+  "Cloud Storage JSON API" in project `justviewer`.
+- Optional, for the consent screen's list: Google Auth Platform → Data Access → add `.../auth/devstorage.read_only`.
+- Nothing else is configured for buckets: JustViewer reads them as the signed-in Google account. That account needs
+  read access to the bucket (Storage Object Viewer, or owning the project). Listing a project's buckets also needs
+  `storage.buckets.list` there (for example the project Viewer role).
+- Public buckets open without signing in (`allUsers` with Storage Object Viewer).
+- Requester-pays buckets aren't supported.
+
 ## Adding someone
 
 Google Auth Platform → Audience → Test users → add their Google account. Up to 100 test users.
@@ -34,6 +46,8 @@ Google Auth Platform → Audience → Test users → add their Google account. U
 | Google's "Access blocked" page | The account isn't a test user. |
 | "The Google Drive API isn't switched on" | Drive API disabled in project `justviewer`. |
 | "Reconnect Google Drive" banner | Google wants consent again (revoked access or a password change). |
+| "Your Google account can't read this bucket" | The account lacks Storage Object Viewer on the bucket. |
+| "This bucket isn't public. Allow Cloud Storage access…" | Cloud Storage access hasn't been allowed in the app yet. |
 
 ## Before Google Play
 

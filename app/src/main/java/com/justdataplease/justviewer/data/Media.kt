@@ -28,7 +28,11 @@ data class Media(
     val focalLength: Float?,
     val latitude: Double?,
     val longitude: Double?,
+    /** Cloud Storage only: the photo's own EXIF has been read (Drive supplies its metadata itself). */
+    val metadataRead: Boolean = false,
 ) {
+    /** Cloud Storage objects use "gs://bucket/object" ids; Drive ids never contain "://". */
+    val isGcs: Boolean get() = id.startsWith(GCS)
     val isVideo: Boolean get() = mimeType.startsWith("video/")
     val isGif: Boolean get() = mimeType == "image/gif"
     val hasLocation: Boolean get() = latitude != null && longitude != null
@@ -54,8 +58,15 @@ data class Media(
     }
 }
 
-/** A Drive folder; [driveId] is set for folders inside a shared drive. */
-data class FolderRef(val id: String, val name: String, val driveId: String? = null)
+const val GCS = "gs://"
+
+/**
+ * A library folder: a Drive folder ([driveId] set inside a shared drive), or a Cloud Storage prefix
+ * whose id is "gs://bucket/" or "gs://bucket/some/prefix/".
+ */
+data class FolderRef(val id: String, val name: String, val driveId: String? = null) {
+    val isGcs: Boolean get() = id.startsWith(GCS)
+}
 
 /** A folder found while scanning the chosen library folder. */
 data class DriveFolder(val id: String, val name: String, val parentId: String?)

@@ -156,7 +156,7 @@ fun ViewerScreen(vm: AppViewModel, items: List<Media>, start: Int, slideshowAtSt
             zoomed = false
             val item = items.getOrNull(page)
             if (item != null && item.isVideo) {
-                player.setMediaItem(MediaItem.fromUri(vm.drive.mediaUrl(item)))
+                player.setMediaItem(MediaItem.fromUri(vm.mediaUrl(item)))
                 player.prepare()
                 player.playWhenReady = !slideshow
             } else {
@@ -232,17 +232,17 @@ fun ViewerScreen(vm: AppViewModel, items: List<Media>, start: Int, slideshowAtSt
                             )
                             item.webViewLink?.let { link ->
                                 DropdownMenuItem(
-                                    text = { Text("Open in Google Drive") },
+                                    text = { Text(if (item.isGcs) "Open in Cloud Console" else "Open in Google Drive") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
                                     onClick = { menu = false; openLink(context, link) },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Copy Drive link") },
+                                    text = { Text(if (item.isGcs) "Copy gs:// path" else "Copy Drive link") },
                                     leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
                                     onClick = {
                                         menu = false
                                         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                                            .setPrimaryClip(ClipData.newPlainText(item.name, link))
+                                            .setPrimaryClip(ClipData.newPlainText(item.name, if (item.isGcs) item.id else link))
                                     },
                                 )
                             }
@@ -280,7 +280,7 @@ fun ViewerScreen(vm: AppViewModel, items: List<Media>, start: Int, slideshowAtSt
 
     if (showInfo && current != null) {
         ModalBottomSheet(onDismissRequest = { showInfo = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            InfoSheet(current, vm.folderPathOf(current))
+            InfoSheet(vm, current)
         }
     }
 }
@@ -435,7 +435,7 @@ private fun ZoomableImage(
             onSuccess = { content = it.painter.intrinsicSize },
         )
         if (wantOriginal) {
-            val original = remember(item.id) { MediaImages.original(context, vm.drive.mediaUrl(item), item, 4096) }
+            val original = remember(item.id) { MediaImages.original(context, vm.mediaUrl(item), item, 4096) }
             AsyncImage(model = original, contentDescription = null, contentScale = ContentScale.Fit, modifier = transform)
         }
     }
@@ -489,22 +489,26 @@ private fun VideoPage(item: Media, player: ExoPlayer, active: Boolean, onChrome:
         error?.let {
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(it, color = Color.White, style = MaterialTheme.typography.titleSmall)
-                item.webViewLink?.let { link -> TextButton(onClick = { openLink(context, link) }) { Text("Open in Google Drive", color = Coral) } }
+                item.webViewLink?.let { link -> TextButton(onClick = { openLink(context, link) }) { Text(if (item.isGcs) "Open in Cloud Console" else "Open in Google Drive", color = Coral) } }
             }
         }
     }
 }
 
 @Composable
-private fun InfoSheet(item: Media, folderPath: String) {
+private fun InfoSheet(vm: AppViewModel, photo: Media) {
     val context = LocalContext.current
+    // Cloud Storage photos carry no metadata of their own until their EXIF is read.
+    var item by remember(photo.id) { mutableStateOf(photo) }
+    LaunchedEffect(photo.id) { item = vm.details(photo) }
+    val folderPath = vm.folderPathOf(item)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
         Text(fullDate(item.takenAt), style = MaterialTheme.typography.titleLarge)
         Text(
             timeLine(item.takenAt) + when (item.dateSource) {
                 DateSource.Camera -> ""
                 DateSource.FileName -> " · date from the file name"
-                DateSource.Drive -> " · date from Google Drive"
+                DateSource.Drive -> if (item.isGcs) " · date from the upload" else " · date from Google Drive"
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -545,8 +549,8 @@ private fun InfoSheet(item: Media, folderPath: String) {
                 }
             }
         }
-        InfoRow(Icons.Outlined.Folder, folderPath.ifEmpty { "Google Drive" }, "In Google Drive")
-        InfoRow(Icons.Outlined.CalendarMonth, "Added to Drive", dateTime(item.createdAt))
+        InfoRow(Icons.Outlined.Folder, folderPath.ifEmpty { "Google Drive" }, if (item.isGcs) "In Cloud Storage" else "In Google Drive")
+        InfoRow(Icons.Outlined.CalendarMonth, if (item.isGcs) "Uploaded" else "Added to Drive", dateTime(item.createdAt))
     }
 }
 

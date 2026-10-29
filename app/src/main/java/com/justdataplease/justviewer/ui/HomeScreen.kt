@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -170,8 +171,7 @@ private fun HomeTopBar(vm: AppViewModel) {
                         vm.recentFolders.forEach { f ->
                             DropdownMenuItem(
                                 text = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                leadingIcon = { Icon(Icons.Outlined.Folder, null) },
-                                trailingIcon = { if (f.id == folder?.id) Icon(Icons.Filled.Favorite, null, Modifier.size(0.dp)) },
+                                leadingIcon = { Icon(if (f.isGcs) Icons.Outlined.Cloud else Icons.Outlined.Folder, null) },
                                 onClick = { menu = false; if (f.id != folder?.id) vm.openFolder(f) },
                             )
                         }
@@ -179,7 +179,7 @@ private fun HomeTopBar(vm: AppViewModel) {
                         DropdownMenuItem(
                             text = { Text("Choose another folder…") },
                             leadingIcon = { Icon(Icons.Outlined.PhotoAlbum, null) },
-                            onClick = { menu = false; vm.push(Route.Picker(firstRun = false)) },
+                            onClick = { menu = false; vm.push(Route.Picker(firstRun = false, cloudStorage = folder?.isGcs == true)) },
                         )
                     }
                 }
@@ -207,14 +207,14 @@ fun Avatar(vm: AppViewModel, size: androidx.compose.ui.unit.Dp = 32.dp) {
 private fun librarySummary(vm: AppViewModel): String {
     val nf = NumberFormat.getIntegerInstance()
     return when {
-        vm.scanning && vm.index == null -> "Reading Google Drive… ${nf.format(vm.scanFound)} found"
+        vm.scanning && vm.index == null -> "Reading the folder… ${nf.format(vm.scanFound)} found"
         vm.scanning -> "Checking for new photos…"
-        vm.index == null -> "Google Drive"
+        vm.index == null -> if (vm.folder?.isGcs == true) "Cloud Storage" else "Google Drive"
         else -> {
             val videos = vm.timeline.count { it.isVideo }
             val photos = vm.timeline.size - videos
             listOfNotNull(
-                "${nf.format(photos)} photo${if (photos == 1) "" else "s"}",
+                if (photos > 0 || videos == 0) "${nf.format(photos)} photo${if (photos == 1) "" else "s"}" else null,
                 if (videos > 0) "${nf.format(videos)} video${if (videos == 1) "" else "s"}" else null,
             ).joinToString(" · ")
         }
@@ -233,6 +233,19 @@ private fun StatusBanner(vm: AppViewModel) {
             MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer,
         )
         vm.scanning && vm.index != null -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = ColorSchemeAccent)
+        vm.detailsTotal > 0 -> Column(Modifier.fillMaxWidth()) {
+            LinearProgressIndicator(
+                progress = { vm.detailsDone.toFloat() / vm.detailsTotal },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = ColorSchemeAccent,
+            )
+            Text(
+                "Reading photo dates and details · ${vm.detailsDone} of ${vm.detailsTotal}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+        }
     }
 }
 

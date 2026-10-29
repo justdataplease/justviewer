@@ -73,33 +73,59 @@ import com.justdataplease.justviewer.MediaImages
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.drive.FolderLocation
 import com.justdataplease.justviewer.drive.FolderPreview
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.text.input.KeyboardType
+import com.justdataplease.justviewer.drive.Access
+import com.justdataplease.justviewer.gcs.Gcs
 import kotlinx.coroutines.CancellationException
 
 private enum class Source(val label: String, val icon: ImageVector) {
     Recent("Recent", Icons.Outlined.History),
     MyDrive("My Drive", Icons.Outlined.Folder),
+    Cloud("Cloud Storage", Icons.Outlined.Cloud),
     Shared("Shared with me", Icons.Outlined.FolderShared),
-    Drives("Shared drives", Icons.Outlined.Storage),
+    Drives("Shared drives", Icons.Outlined.Storage);
+
+    val isDrive: Boolean get() = this == MyDrive || this == Shared || this == Drives
 }
 
 private sealed interface Listing {
     data object Loading : Listing
     data class Ready(val folders: List<FolderRef>) : Listing
     data class Failed(val message: String) : Listing
+
+    /** Nothing to list yet: Drive isn't connected, or no bucket or project has been entered. */
+    data object Idle : Listing
 }
 
-/** Browse Google Drive and pick the folder the gallery shows. */
+/** Browse Google Drive or Cloud Storage and pick the folder the gallery shows. */
 @Composable
-fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) {
+fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolean, onBack: () -> Unit) {
     val recents = vm.recentFolders
-    var source by remember { mutableStateOf(if (recents.isNotEmpty() && !firstRun) Source.Recent else Source.MyDrive) }
+    val driveReady = vm.driveAllowed || vm.demo
+    var source by remember {
+        mutableStateOf(
+            when {
+                cloudStorage -> Source.Cloud
+                recents.isNotEmpty() && !firstRun -> Source.Recent
+                !driveReady && vm.storageAllowed -> Source.Cloud
+                else -> Source.MyDrive
+            },
+        )
+    }
     val path = remember { mutableStateListOf<FolderRef>() }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
     var listing by remember { mutableStateOf<Listing>(Listing.Loading) }
     var preview by remember { mutableStateOf<FolderPreview?>(null) }
-    var reload by remember { mutableStateOf(0) }
+    var reload by remember { mutableIntStateOf(0) }
+    var bucketsOf by remember { mutableStateOf<String?>(null) }
     val current = path.lastOrNull()
 
     // My Drive's root is the top of its list; elsewhere the top is the list of folders with no path.
@@ -112,7 +138,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) 
         }
     }
 
-    LaunchedEffect(source, current, submitted, reload) {
+    LaunchedEffect(source, current, submitted, reload, bucketsOf, driveReady, vm.storageAllowed) {
         listing = Listing.Loading
         preview = null
         listing = try {
@@ -120,22 +146,29 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) 
                 submitted.isNotBlank() -> FolderLocation.Search(submitted)
                 current != null -> FolderLocation.Children(current)
                 source == Source.Recent -> null
+                source.isDrive && !driveReady -> {
+                    listing = Listing.Idle
+                    return@LaunchedEffect
+                }
                 source == Source.MyDrive -> {
-                    val root = vm.drive.myDrive()
-                    path.add(root)
+                    path.add(vm.drive.myDrive())
                     return@LaunchedEffect
                 }
                 source == Source.Shared -> FolderLocation.SharedWithMe
-                else -> FolderLocation.SharedDrives
+                source == Source.Drives -> FolderLocation.SharedDrives
+                else -> bucketsOf?.let { FolderLocation.Buckets(it) } ?: run {
+                    listing = Listing.Idle
+                    return@LaunchedEffect
+                }
             }
-            Listing.Ready(if (location == null) recents else vm.drive.folders(location))
+            Listing.Ready(if (location == null) recents else vm.sourceOf(location).folders(location))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Listing.Failed(e.message ?: "Couldn't open Google Drive.")
+            Listing.Failed(e.message ?: "Couldn't open this folder.")
         }
         if (current != null && submitted.isBlank()) {
-            preview = runCatching { vm.drive.preview(current) }.getOrNull()
+            preview = runCatching { vm.sourceOf(current).preview(current) }.getOrNull()
         }
     }
 
@@ -177,7 +210,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) 
                 },
                 actions = {
                     if (searching) IconButton(onClick = { query = ""; submitted = "" }) { Icon(Icons.Outlined.Close, "Clear") }
-                    else IconButton(onClick = { searching = true }) { Icon(Icons.Outlined.Search, "Search folders") }
+                    else if (source.isDrive && driveReady) IconButton(onClick = { searching = true }) { Icon(Icons.Outlined.Search, "Search folders") }
                 },
             )
         },
@@ -206,7 +239,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) 
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Source.entries.filter { it != Source.Recent || recents.isNotEmpty() }.forEach { s ->
                         FilterChip(
-                            selected = source == s && path.size <= 1,
+                            selected = source == s && (path.size <= 1 || s == Source.Cloud),
                             onClick = {
                                 source = s
                                 path.clear()
@@ -218,20 +251,46 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) 
                 }
                 if (path.isNotEmpty()) Breadcrumbs(path) { i -> while (path.size > i + 1) path.removeAt(path.lastIndex) }
             }
+            if (source == Source.Cloud && current == null && !searching) {
+                CloudEntry(
+                    vm = vm,
+                    onOpen = { p ->
+                        path.clear()
+                        path += Gcs.Path(p.bucket, "").ref()
+                        var prefix = ""
+                        p.prefix.trimEnd('/').split('/').filter { it.isNotEmpty() }.forEach { segment ->
+                            prefix += "$segment/"
+                            path += Gcs.Path(p.bucket, prefix).ref()
+                        }
+                    },
+                    onList = { project ->
+                        vm.rememberProject(project)
+                        bucketsOf = project
+                        reload++
+                    },
+                )
+            }
             preview?.takeIf { it.items.isNotEmpty() }?.let { PreviewStrip(it) }
             when (val l = listing) {
                 Listing.Loading -> Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                Listing.Idle -> if (source.isDrive) ConnectDrive(vm)
                 is Listing.Failed -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(l.message, style = MaterialTheme.typography.bodyLarge)
                     Spacer(Modifier.height(12.dp))
-                    OutlinedButton(onClick = { reload++ }) { Text("Try again") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { reload++ }) { Text("Try again") }
+                        if ((source == Source.Cloud || current?.isGcs == true) && !vm.storageAllowed) {
+                            Button(onClick = { vm.connect(Access.Storage) }, enabled = !vm.connecting) { Text("Allow Cloud Storage") }
+                        }
+                    }
                 }
                 is Listing.Ready -> if (l.folders.isEmpty()) {
                     Text(
                         when {
                             submitted.isNotBlank() -> "No folders named like “$submitted”."
-                            current != null -> if (preview?.items.isNullOrEmpty()) "This folder is empty." else "No subfolders. Open this folder to see its photos."
+                            current != null -> if (preview?.items.isNullOrEmpty()) "No photos or folders here." else "No subfolders. Open this folder to see its photos."
                             source == Source.Drives -> "You aren't a member of any shared drives."
+                            source == Source.Cloud -> "No buckets in project “$bucketsOf” that your account can see."
                             else -> "No folders here."
                         },
                         style = MaterialTheme.typography.bodyLarge,
@@ -240,7 +299,12 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) 
                     )
                 } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(l.folders, key = { it.id }) { f ->
-                        FolderRow(f, if (source == Source.Drives && current == null) Icons.Outlined.Storage else Icons.Outlined.Folder) {
+                        val icon = when {
+                            f.isGcs && (current == null || source == Source.Recent) -> Icons.Outlined.Cloud
+                            source == Source.Drives && current == null -> Icons.Outlined.Storage
+                            else -> Icons.Outlined.Folder
+                        }
+                        FolderRow(f, icon) {
                             if (submitted.isNotBlank()) {
                                 searching = false
                                 submitted = ""
@@ -256,6 +320,96 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, onBack: () -> Unit) 
                     }
                 }
             }
+        }
+    }
+}
+
+/** Cloud Storage has no folder tree to start from: enter a bucket or path, or list a project's buckets. */
+@Composable
+private fun CloudEntry(vm: AppViewModel, onOpen: (Gcs.Path) -> Unit, onList: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var project by remember { mutableStateOf(vm.gcsProject) }
+    val open = {
+        val parsed = Gcs.parse(text)
+        if (parsed == null) error = "Enter a bucket, like my-photos or gs://my-photos/2024" else onOpen(parsed)
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it; error = null },
+            label = { Text("Bucket or path") },
+            placeholder = { Text("gs://my-bucket/photos") },
+            singleLine = true,
+            isError = error != null,
+            supportingText = error?.let { { Text(it) } },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onGo = { open() }),
+            trailingIcon = { IconButton(onClick = open) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Open") } },
+            shape = ControlShape,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = project,
+                onValueChange = { project = it },
+                label = { Text("Google Cloud project ID") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search, autoCorrectEnabled = false),
+                keyboardActions = KeyboardActions(onSearch = { if (project.isNotBlank()) onList(project.trim()) }),
+                shape = ControlShape,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { if (project.isNotBlank()) onList(project.trim()) }, shape = ControlShape) { Text("List buckets") }
+        }
+        if (!vm.storageAllowed) {
+            Spacer(Modifier.height(12.dp))
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = ControlShape, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+                    Text(
+                        "Private buckets need read-only Cloud Storage access for your Google account. Public buckets open without it.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    TextButton(onClick = { vm.connect(Access.Storage) }, enabled = !vm.connecting) { Text("Allow Cloud Storage", color = ColorSchemeAccent) }
+                }
+            }
+        }
+        vm.authError?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        val gcsRecents = vm.recentFolders.filter { it.isGcs }
+        if (gcsRecents.isNotEmpty()) {
+            Text("Recent", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                gcsRecents.forEach { f ->
+                    AssistChip(
+                        onClick = { vm.openFolder(f) },
+                        label = { Text(f.id.removePrefix("gs://").trimEnd('/'), maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Outlined.Cloud, null, Modifier.size(18.dp)) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectDrive(vm: AppViewModel) {
+    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            "Connect Google Drive to browse your Drive folders. JustViewer only reads them.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+        Button(onClick = { vm.connect(Access.Drive) }, enabled = !vm.connecting, shape = ControlShape) { Text("Connect Google Drive") }
+        vm.authError?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
     }
 }

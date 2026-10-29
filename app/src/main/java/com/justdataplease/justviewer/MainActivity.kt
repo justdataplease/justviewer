@@ -90,7 +90,7 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             when (route) {
                 Route.Welcome -> WelcomeScreen(vm)
                 Route.Home -> HomeScreen(vm)
-                is Route.Picker -> FolderPickerScreen(vm, route.firstRun) { if (!vm.back()) onExit() }
+                is Route.Picker -> FolderPickerScreen(vm, route.firstRun, route.cloudStorage) { if (!vm.back()) onExit() }
                 is Route.AlbumView -> AlbumScreen(vm, route)
                 Route.Settings -> SettingsScreen(vm)
                 is Route.Viewer -> ViewerScreen(vm, route.items, route.start, route.slideshow) { vm.closeViewer(it) }

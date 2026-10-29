@@ -21,6 +21,25 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("demo", false)
         set(value) = sp.edit().putBoolean("demo", value).apply()
 
+    /** Google permissions given so far. 0.1.0 only had Drive, so an existing account means Drive. */
+    var driveAllowed: Boolean
+        get() = sp.getBoolean("drive", account != null)
+        set(value) = sp.edit().putBoolean("drive", value).apply()
+
+    var storageAllowed: Boolean
+        get() = sp.getBoolean("storage", false)
+        set(value) = sp.edit().putBoolean("storage", value).apply()
+
+    /** The Google Cloud project last used to list buckets. */
+    var gcsProject: String
+        get() = sp.getString("gcs_project", "").orEmpty()
+        set(value) = sp.edit().putString("gcs_project", value).apply()
+
+    /** Read dates, camera details and places from the start of each Cloud Storage JPEG. */
+    var readPhotoDetails: Boolean
+        get() = sp.getBoolean("photo_details", true)
+        set(value) = sp.edit().putBoolean("photo_details", value).apply()
+
     var folder: FolderRef?
         get() = sp.getString("folder", null)?.let { decodeFolder(JSONObject(it)) }
         set(value) = sp.edit().putString("folder", value?.let { encodeFolder(it).toString() }).apply()

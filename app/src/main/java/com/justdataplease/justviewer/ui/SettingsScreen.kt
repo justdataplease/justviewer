@@ -25,7 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
@@ -65,6 +67,7 @@ import coil.imageLoader
 import com.justdataplease.justviewer.AppViewModel
 import com.justdataplease.justviewer.BuildConfig
 import com.justdataplease.justviewer.Route
+import com.justdataplease.justviewer.drive.Access
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,9 +119,13 @@ fun SettingsScreen(vm: AppViewModel) {
 
             SectionTitle("Library")
             Panel {
-                SettingRow(Icons.Outlined.Folder, vm.folder?.name ?: "No folder", "The Drive folder this gallery shows", "Change") {
-                    vm.push(Route.Picker(firstRun = false))
-                }
+                val folder = vm.folder
+                SettingRow(
+                    if (folder?.isGcs == true) Icons.Outlined.Cloud else Icons.Outlined.Folder,
+                    if (folder?.isGcs == true) folder.id.removePrefix("gs://").trimEnd('/') else folder?.name ?: "No folder",
+                    if (folder?.isGcs == true) "The Cloud Storage folder this gallery shows" else "The Drive folder this gallery shows",
+                    "Change",
+                ) { vm.push(Route.Picker(firstRun = false, cloudStorage = folder?.isGcs == true)) }
                 SwitchRow(
                     Icons.Outlined.GridView, "Include subfolders",
                     "Show photos from every folder inside it; subfolders also become albums",
@@ -127,11 +134,33 @@ fun SettingsScreen(vm: AppViewModel) {
                 val scanned = vm.index?.scannedAt
                 SettingRow(
                     Icons.Outlined.Photo,
-                    if (vm.scanning) "Checking Google Drive…" else "Check for new photos",
+                    if (vm.scanning) "Checking for new photos…" else "Check for new photos",
                     scanned?.let { "Last checked " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) }
                         ?: "Not read yet",
                     if (vm.scanning) null else "Check",
                 ) { vm.refresh() }
+                if (vm.storageAllowed || folder?.isGcs == true) SwitchRow(
+                    Icons.Outlined.CameraAlt, "Read photo details",
+                    if (vm.detailsTotal > 0) "Reading ${vm.detailsDone} of ${vm.detailsTotal} Cloud Storage photos…"
+                    else "Dates, cameras and places from Cloud Storage JPEGs, on Wi-Fi: about 96 KB per photo, once",
+                    vm.readPhotoDetails, vm::changeReadPhotoDetails,
+                )
+            }
+
+            if (!vm.demo) {
+                SectionTitle("Google access")
+                Panel {
+                    SettingRow(
+                        Icons.Outlined.Folder, "Google Drive",
+                        if (vm.driveAllowed) "Read-only access allowed" else "Not connected",
+                        if (vm.driveAllowed) "" else "Connect",
+                    ) { vm.connect(Access.Drive) }
+                    SettingRow(
+                        Icons.Outlined.Cloud, "Cloud Storage",
+                        if (vm.storageAllowed) "Read-only access allowed" else "Only public buckets until you allow access",
+                        if (vm.storageAllowed) "" else "Allow",
+                    ) { vm.connect(Access.Storage) }
+                }
             }
 
             SectionTitle("On this phone")
@@ -162,8 +191,8 @@ fun SettingsScreen(vm: AppViewModel) {
                     Icon(Icons.Outlined.Lock, null, tint = ColorSchemeAccent)
                     Spacer(Modifier.width(16.dp))
                     Text(
-                        "JustViewer asks Google for read-only Drive access. It never uploads, changes, moves or deletes files in your Drive, " +
-                            "and it has no servers of its own: photos go straight from Google to this phone.",
+                        "JustViewer asks Google only for read-only access to Drive and Cloud Storage. It never uploads, changes, moves " +
+                            "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -243,8 +272,10 @@ private fun SettingRow(icon: ImageVector, title: String, subtitle: String, actio
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (action != null) TextButton(onClick = onAction) { Text(action, color = ColorSchemeAccent) }
-        else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = ColorSchemeAccent)
+        when {
+            action == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = ColorSchemeAccent)
+            action.isNotEmpty() -> TextButton(onClick = onAction) { Text(action, color = ColorSchemeAccent) }
+        }
     }
 }
 
@@ -275,18 +306,18 @@ fun WelcomeScreen(vm: AppViewModel) {
             Text("JustViewer", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your Google Drive photos in a fast, familiar gallery.",
+                "Your Google Drive and Cloud Storage photos in a fast, familiar gallery.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(32.dp))
-            Feature(Icons.Outlined.Folder, "Pick any Drive folder", "Its photos and videos fill a timeline; its subfolders become albums.")
+            Feature(Icons.Outlined.Folder, "Pick a folder or a bucket", "Any Google Drive folder or Cloud Storage path: its photos and videos fill a timeline, its subfolders become albums.")
             Feature(Icons.Outlined.GridView, "Made for browsing", "Pinch the grid, drag to select, swipe through photos, play videos.")
-            Feature(Icons.Outlined.Lock, "Read-only", "JustViewer never changes, moves or deletes anything in your Drive.")
+            Feature(Icons.Outlined.Lock, "Read-only", "JustViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
             Spacer(Modifier.height(32.dp))
             Button(
-                onClick = vm::connect,
+                onClick = { vm.connect(Access.Drive) },
                 enabled = !vm.connecting,
                 shape = ControlShape,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -294,6 +325,17 @@ fun WelcomeScreen(vm: AppViewModel) {
             ) {
                 if (vm.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 else Text("Connect Google Drive")
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { vm.connect(Access.Storage) },
+                enabled = !vm.connecting,
+                shape = ControlShape,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+            ) {
+                Icon(Icons.Outlined.Cloud, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Open Google Cloud Storage")
             }
             vm.authError?.let {
                 Spacer(Modifier.height(14.dp))

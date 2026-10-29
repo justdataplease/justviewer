@@ -1,8 +1,8 @@
 # JustViewer
 
-Your Google Drive photos in a fast, Google Photos-style gallery. Pick any Drive folder; its photos and videos fill a
-timeline, and its subfolders become albums. JustViewer only reads your Drive. It never uploads, changes, moves or deletes
-anything there.
+Your Google Drive and Google Cloud Storage photos in a fast, Google Photos-style gallery. Pick any Drive folder or Cloud
+Storage path; its photos and videos fill a timeline, and its subfolders become albums. JustViewer only reads. It never
+uploads, changes, moves or deletes anything in Drive or Cloud Storage.
 
 Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 
@@ -19,15 +19,25 @@ Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 - **Select** with a long press, drag to extend, or tap a day to take it all; then share, save to the phone, favorite or
   archive. Favorites and Archive are kept on the phone only.
 - **Folders**: browse My Drive, Shared with me and shared drives, search folder names, and switch between recent folders.
+- **Cloud Storage**: open a bucket or `gs://bucket/folder/` path (or list a project's buckets), browse prefixes as
+  folders and open one as the library. Public buckets work without signing in.
 
 The date taken comes from the camera's EXIF time, then from file names such as `IMG_20190714_152133.jpg`, then from
-Drive's created/modified dates. The library is cached on the phone and checked against Drive again after an hour or
+Drive's created/modified dates.
+
+Cloud Storage keeps no photo metadata or thumbnails, so JustViewer makes its own:
+
+- Grid previews come from the JPEG's embedded EXIF thumbnail (one 96 KB range read), otherwise from the original shrunk
+  on the phone; videos show a frame a tenth of the way in. Previews stay in the image cache.
+- On Wi-Fi, a background pass reads each JPEG's first 96 KB once for its camera date, camera, settings and place
+  (Settings → Read photo details). Until then dates come from file names, the upload's preserved file time
+  (`goog-reserved-file-mtime`) or the upload time. The library is cached on the phone and checked against Drive again after an hour or
 on pull to refresh.
 
 ## Google sign-in
 
-Drive access uses Google Play services' authorization client with the `drive.readonly` scope. No client id or secret is
-compiled in: Google matches the app by package name and signing certificate to an Android OAuth client. The setup
+Access uses Google Play services' authorization client with `drive.readonly` and, once Cloud Storage is opened,
+`devstorage.read_only`; each is asked for the first time it is needed. No client id or secret is compiled in: Google matches the app by package name and signing certificate to an Android OAuth client. The setup
 (project, clients, consent screen, test users) is in [docs/GOOGLE-CLOUD-SETUP.md](docs/GOOGLE-CLOUD-SETUP.md).
 
 ## Building
@@ -59,6 +69,7 @@ pictures in folders, drawn on the phone. Any build opens it with
 | Path | What |
 |---|---|
 | `app/src/main/java/.../drive` | Drive REST client, authorization, folder scan |
+| `app/src/main/java/.../gcs` | Cloud Storage JSON API client, paths, previews and EXIF reading |
 | `app/src/main/java/.../data` | Model, date-taken rules, grouping, albums, search, on-phone cache |
 | `app/src/main/java/.../ui` | Compose screens: grid, viewer, albums, search, folder picker, settings |
 | `app/src/main/java/.../demo` | The generated sample library |

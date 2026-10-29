@@ -68,6 +68,7 @@ class DriveApi(private val http: OkHttpClient) : DriveSource {
                     token = page.optString("nextPageToken").ifEmpty { null }
                 } while (token != null)
             }
+            is FolderLocation.Buckets -> Unit // Cloud Storage, see GcsApi.
         }
         return found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }

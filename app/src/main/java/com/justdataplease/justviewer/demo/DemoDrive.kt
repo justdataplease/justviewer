@@ -43,7 +43,7 @@ class DemoDrive : DriveSource {
     override suspend fun folders(location: FolderLocation): List<FolderRef> = when (location) {
         is FolderLocation.Children -> folders.values.filter { it.parentId == location.folder.id }.map { FolderRef(it.id, it.name) }
         is FolderLocation.Search -> folders.values.filter { it.name.contains(location.text, ignoreCase = true) }.map { FolderRef(it.id, it.name) }
-        FolderLocation.SharedWithMe, FolderLocation.SharedDrives -> emptyList()
+        FolderLocation.SharedWithMe, FolderLocation.SharedDrives, is FolderLocation.Buckets -> emptyList()
     }
 
     override suspend fun preview(folder: FolderRef, limit: Int): FolderPreview {

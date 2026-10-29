@@ -384,14 +384,17 @@ fun MediaCell(
     ) {
         Box(Modifier.fillMaxSize().padding(inset).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             AsyncImage(model = request, contentDescription = item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (item.isVideo && item.thumbnailLink == null) {
+            if (item.isVideo && item.thumbnailLink == null && !item.isGcs) {
                 Icon(Icons.Outlined.Movie, null, Modifier.align(Alignment.Center), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (item.isVideo && !compact) {
                 Box(Modifier.fillMaxWidth().height(30.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))))
                 Row(Modifier.align(Alignment.TopEnd).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatDuration(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Spacer(Modifier.width(3.dp))
+                    // Cloud Storage doesn't know a video's length.
+                    if (item.durationMs > 0) {
+                        Text(formatDuration(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.width(3.dp))
+                    }
                     Icon(Icons.Filled.PlayCircle, null, Modifier.size(16.dp), tint = Color.White)
                 }
             } else if (item.isVideo) {

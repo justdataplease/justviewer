@@ -17,6 +17,9 @@ import com.justdataplease.justviewer.demo.DemoImages
 import com.justdataplease.justviewer.drive.AuthInterceptor
 import com.justdataplease.justviewer.drive.DriveApi
 import com.justdataplease.justviewer.drive.DriveAuth
+import com.justdataplease.justviewer.gcs.GcsApi
+import com.justdataplease.justviewer.gcs.GcsThumb
+import com.justdataplease.justviewer.gcs.GcsThumbs
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -38,6 +41,7 @@ class JustViewerApp : Application(), ImageLoaderFactory {
         .components {
             add(ImageDecoderDecoder.Factory())
             add(DemoImages.Factory())
+            add(GcsThumbs.Factory(services.gcs, services::storageHeaders))
         }
         .crossfade(true)
         .build()
@@ -47,14 +51,23 @@ class JustViewerApp : Application(), ImageLoaderFactory {
 class Services(context: Context) {
     val prefs = Prefs(context)
     val indexStore = IndexStore(context)
-    val auth = DriveAuth(context).apply { account = prefs.account }
+    val auth = DriveAuth(context).apply {
+        account = prefs.account
+        drive = prefs.driveAllowed
+        storage = prefs.storageAllowed
+    }
     val http: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(AuthInterceptor(auth))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
     val driveApi = DriveApi(http)
+    val gcs = GcsApi(http)
     val demo = DemoDrive()
+
+    /** For players that bypass OkHttp (video frames); public buckets get no header. */
+    fun storageHeaders(): Map<String, String> =
+        if (auth.storage) auth.currentToken()?.let { mapOf("Authorization" to "Bearer $it") }.orEmpty() else emptyMap()
 }
 
 val Context.services: Services get() = (applicationContext as JustViewerApp).services
@@ -65,20 +78,23 @@ object MediaImages {
     @Volatile var gridPx = 384
 
     fun thumbKey(item: Media, px: Int) = "t:${item.id}:${item.modifiedAt}:$px"
+    private fun originalKey(item: Media) = "o:${item.id}:${item.modifiedAt}"
 
     fun thumb(context: Context, item: Media, px: Int): ImageRequest {
         val key = thumbKey(item, px)
         val link = item.thumbnailLink
         val data: Any? = when {
+            item.isGcs -> GcsThumb(item)
             link != null -> Thumbs.sized(link, px)
             item.isVideo -> null
             else -> context.services.driveApi.mediaUrl(item)
         }
+        // Cloud Storage previews are made and cached by GcsThumbs, under their own keys.
         return ImageRequest.Builder(context)
             .data(data)
             .size(px)
             .memoryCacheKey(key)
-            .diskCacheKey(key)
+            .apply { if (!item.isGcs) diskCacheKey(key) }
             .build()
     }
 
@@ -86,11 +102,18 @@ object MediaImages {
     fun large(context: Context, item: Media, px: Int, placeholderPx: Int): ImageRequest {
         val key = "v:${item.id}:${item.modifiedAt}:$px"
         val link = item.thumbnailLink
+        val data = when {
+            item.isGif -> null
+            item.isGcs -> context.services.gcs.mediaUrl(item)
+            link != null -> Thumbs.sized(link, px)
+            else -> null
+        }
         return ImageRequest.Builder(context)
-            .data(if (link != null && !item.isGif) Thumbs.sized(link, px) else null)
+            .data(data)
             .size(px)
             .memoryCacheKey(key)
-            .diskCacheKey(key)
+            // Cloud Storage has no sized copies: the original is downloaded once and shared with deep zoom.
+            .diskCacheKey(if (item.isGcs) originalKey(item) else key)
             .placeholderMemoryCacheKey(thumbKey(item, placeholderPx))
             .crossfade(false)
             .build()
@@ -98,12 +121,11 @@ object MediaImages {
 
     /** The original file, for deep zoom and animated GIFs. */
     fun original(context: Context, url: String, item: Media, px: Int): ImageRequest {
-        val key = "o:${item.id}:${item.modifiedAt}:$px"
         return ImageRequest.Builder(context)
             .data(url)
             .size(px)
-            .memoryCacheKey(key)
-            .diskCacheKey(key)
+            .memoryCacheKey("o:${item.id}:${item.modifiedAt}:$px")
+            .diskCacheKey(originalKey(item))
             .crossfade(false)
             .build()
     }
