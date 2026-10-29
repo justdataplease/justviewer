@@ -1,0 +1,65 @@
+# JustViewer
+
+Your Google Drive photos in a fast, Google Photos-style gallery. Pick any Drive folder; its photos and videos fill a
+timeline, and its subfolders become albums. JustViewer only reads your Drive. It never uploads, changes, moves or deletes
+anything there.
+
+Part of the justdataplease Android suite (graphite and coral, Albert Sans).
+
+## What it does
+
+- **Timeline** of every photo and video in the chosen folder and its subfolders, newest first, with Today / Yesterday / day
+  headers. Pinch to switch between 2, 3, 4, 6 and 9 columns (6 and 9 group by month).
+- **Fast scroll** thumb with a month label, **On this day** cards from earlier years, pull to refresh.
+- **Viewer**: swipe between photos, pinch and double-tap zoom (the original loads for deep zoom), swipe down to close,
+  slideshow, video playback (streamed from Drive), animated GIFs.
+- **Info**: date taken, size and megapixels, camera, ƒ-number, shutter, focal length and ISO, location (opens Maps), folder.
+- **Albums** from subfolders, plus Favorites, Videos, Screenshots and Archive.
+- **Search** by file name, folder, camera, month, year or kind, plus Google Drive's own full-text search.
+- **Select** with a long press, drag to extend, or tap a day to take it all; then share, save to the phone, favorite or
+  archive. Favorites and Archive are kept on the phone only.
+- **Folders**: browse My Drive, Shared with me and shared drives, search folder names, and switch between recent folders.
+
+The date taken comes from the camera's EXIF time, then from file names such as `IMG_20190714_152133.jpg`, then from
+Drive's created/modified dates. The library is cached on the phone and checked against Drive again after an hour or
+on pull to refresh.
+
+## Google sign-in
+
+Drive access uses Google Play services' authorization client with the `drive.readonly` scope. No client id or secret is
+compiled in: Google matches the app by package name and signing certificate to an Android OAuth client. The setup
+(project, clients, consent screen, test users) is in [docs/GOOGLE-CLOUD-SETUP.md](docs/GOOGLE-CLOUD-SETUP.md).
+
+## Building
+
+JDK 17+ and the Android SDK (compile SDK 36).
+
+```
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+Debug builds use the suite's shared debug key when `../artifacts/suite/signing/debug.keystore` exists (or
+`-Pjustviewer.debugKeystore=<path>`); that certificate is registered with Google, so Drive sign-in works in debug builds.
+
+Release signing reads `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`, or a git-ignored `signing.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`).
+
+```
+./gradlew :app:assembleRelease :app:bundleRelease
+```
+
+### Sample library
+
+Without a Google account, the debug build's welcome screen offers **Try with sample photos**: about 300 generated
+pictures in folders, drawn on the phone. Any build opens it with
+`adb shell am start -n com.justdataplease.justviewer/.MainActivity --ez demo true`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `app/src/main/java/.../drive` | Drive REST client, authorization, folder scan |
+| `app/src/main/java/.../data` | Model, date-taken rules, grouping, albums, search, on-phone cache |
+| `app/src/main/java/.../ui` | Compose screens: grid, viewer, albums, search, folder picker, settings |
+| `app/src/main/java/.../demo` | The generated sample library |
+| `app/oauth` | The Android OAuth client files from Google Cloud (ids only, no secrets; nothing reads them) |

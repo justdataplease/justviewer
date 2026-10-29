@@ -1,0 +1,82 @@
+package com.justdataplease.justviewer.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Settings, favorites and the archive. Favorites and the archive live only on this phone; Drive is never changed. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("viewer", Context.MODE_PRIVATE)
+
+    var account: String?
+        get() = sp.getString("account", null)
+        set(value) = sp.edit().putString("account", value).apply()
+
+    var user: DriveUser?
+        get() = sp.getString("user_email", null)?.let { DriveUser(sp.getString("user_name", "").orEmpty(), it, sp.getString("user_photo", null)) }
+        set(value) = sp.edit().putString("user_name", value?.name).putString("user_email", value?.email).putString("user_photo", value?.photoUrl).apply()
+
+    var demo: Boolean
+        get() = sp.getBoolean("demo", false)
+        set(value) = sp.edit().putBoolean("demo", value).apply()
+
+    var folder: FolderRef?
+        get() = sp.getString("folder", null)?.let { decodeFolder(JSONObject(it)) }
+        set(value) = sp.edit().putString("folder", value?.let { encodeFolder(it).toString() }).apply()
+
+    /** Recently opened folders, newest first. */
+    var recentFolders: List<FolderRef>
+        get() = runCatching {
+            JSONArray(sp.getString("recent", "[]")).let { a -> (0 until a.length()).map { decodeFolder(a.getJSONObject(it)) } }
+        }.getOrDefault(emptyList())
+        set(value) = sp.edit().putString("recent", JSONArray().apply { value.forEach { put(encodeFolder(it)) } }.toString()).apply()
+
+    var includeSubfolders: Boolean
+        get() = sp.getBoolean("subfolders", true)
+        set(value) = sp.edit().putBoolean("subfolders", value).apply()
+
+    var gridLevel: Int
+        get() = sp.getInt("grid", 1)
+        set(value) = sp.edit().putInt("grid", value).apply()
+
+    var favorites: Set<String>
+        get() = sp.getStringSet("favorites", emptySet()).orEmpty().toSet()
+        set(value) = sp.edit().putStringSet("favorites", value).apply()
+
+    var archived: Set<String>
+        get() = sp.getStringSet("archived", emptySet()).orEmpty().toSet()
+        set(value) = sp.edit().putStringSet("archived", value).apply()
+
+    fun clearAccount() {
+        val keep = gridLevel
+        sp.edit().clear().apply()
+        gridLevel = keep
+    }
+
+    private fun encodeFolder(f: FolderRef) = JSONObject().put("id", f.id).put("name", f.name).putOpt("drive", f.driveId)
+    private fun decodeFolder(o: JSONObject) = FolderRef(o.getString("id"), o.getString("name"), o.optString("drive").ifEmpty { null })
+}
+
+/** One cached index per library folder, written atomically. */
+class IndexStore(context: Context) {
+    private val dir = File(context.filesDir, "libraries").apply { mkdirs() }
+
+    private fun file(folderId: String) = File(dir, folderId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+
+    fun load(folderId: String): LibraryIndex? = file(folderId).takeIf { it.exists() }?.let { IndexCodec.decode(it.readText()) }
+
+    fun save(index: LibraryIndex) {
+        val target = file(index.root.id)
+        val tmp = File(dir, target.name + ".tmp")
+        tmp.writeText(IndexCodec.encode(index))
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            tmp.renameTo(target)
+        }
+    }
+
+    fun clear() {
+        dir.listFiles()?.forEach { it.delete() }
+    }
+}

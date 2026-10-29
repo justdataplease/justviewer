@@ -1,0 +1,320 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalCoilApi::class)
+
+package com.justdataplease.justviewer.ui
+
+import android.accounts.AccountManager
+import android.app.Activity
+import android.text.format.DateUtils
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import coil.annotation.ExperimentalCoilApi
+import coil.imageLoader
+import com.justdataplease.justviewer.AppViewModel
+import com.justdataplease.justviewer.BuildConfig
+import com.justdataplease.justviewer.Route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun SettingsScreen(vm: AppViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cacheBytes by remember { mutableLongStateOf(-1L) }
+    var confirmDisconnect by remember { mutableStateOf(false) }
+    var licenses by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { cacheBytes = withContext(Dispatchers.IO) { context.imageLoader.diskCache?.size ?: 0L } }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val name = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        if (result.resultCode == Activity.RESULT_OK && name != null) vm.switchAccount(name)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                title = { Text("Settings") },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding()) {
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(vm, 48.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(vm.user?.name?.ifBlank { null } ?: "Google account", style = MaterialTheme.typography.titleMedium)
+                        Text(vm.user?.email.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!vm.demo) OutlinedButton(
+                        onClick = {
+                            chooser.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null))
+                        },
+                        shape = ControlShape,
+                    ) { Text("Switch account") }
+                    OutlinedButton(onClick = { confirmDisconnect = true }, shape = ControlShape) {
+                        Text(if (vm.demo) "Leave sample library" else "Disconnect")
+                    }
+                }
+            }
+
+            SectionTitle("Library")
+            Panel {
+                SettingRow(Icons.Outlined.Folder, vm.folder?.name ?: "No folder", "The Drive folder this gallery shows", "Change") {
+                    vm.push(Route.Picker(firstRun = false))
+                }
+                SwitchRow(
+                    Icons.Outlined.GridView, "Include subfolders",
+                    "Show photos from every folder inside it; subfolders also become albums",
+                    vm.includeSubfolders, vm::changeIncludeSubfolders,
+                )
+                val scanned = vm.index?.scannedAt
+                SettingRow(
+                    Icons.Outlined.Photo,
+                    if (vm.scanning) "Checking Google Drive…" else "Check for new photos",
+                    scanned?.let { "Last checked " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) }
+                        ?: "Not read yet",
+                    if (vm.scanning) null else "Check",
+                ) { vm.refresh() }
+            }
+
+            SectionTitle("On this phone")
+            Panel {
+                SettingRow(
+                    Icons.Outlined.Photo, "Thumbnail cache",
+                    if (cacheBytes < 0) "Measuring…" else Formatter.formatShortFileSize(context, cacheBytes) + " of photo previews kept for fast scrolling",
+                    "Clear",
+                ) {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { context.imageLoader.diskCache?.clear() }
+                        context.imageLoader.memoryCache?.clear()
+                        cacheBytes = 0
+                        vm.message = "Thumbnail cache cleared"
+                    }
+                }
+                Text(
+                    "Favorites (${vm.favorites.size}) and Archive (${vm.archived.size}) are kept on this phone only.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 40.dp, top = 4.dp),
+                )
+            }
+
+            SectionTitle("Privacy")
+            Panel {
+                Row {
+                    Icon(Icons.Outlined.Lock, null, tint = ColorSchemeAccent)
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        "JustViewer asks Google for read-only Drive access. It never uploads, changes, moves or deletes files in your Drive, " +
+                            "and it has no servers of its own: photos go straight from Google to this phone.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
+            SectionTitle("About")
+            Panel {
+                SettingRow(Icons.Outlined.CheckCircle, "JustViewer ${BuildConfig.VERSION_NAME}", "with ♥ by justdataplease.com", "Licenses") { licenses = true }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (confirmDisconnect) AlertDialog(
+        onDismissRequest = { confirmDisconnect = false },
+        title = { Text(if (vm.demo) "Leave the sample library?" else "Disconnect Google Drive?") },
+        text = {
+            Text(
+                if (vm.demo) "You can connect your Google Drive afterwards."
+                else "JustViewer gives back its Drive access and removes the cached library, thumbnails, favorites and archive from this phone. Nothing in Drive changes.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { confirmDisconnect = false; vm.disconnect() }) { Text(if (vm.demo) "Leave" else "Disconnect") } },
+        dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
+    )
+    if (licenses) LicensesDialog { licenses = false }
+}
+
+@Composable
+private fun LicensesDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val font = remember { runCatching { context.assets.open("licenses/albert-sans-OFL.txt").bufferedReader().readText() }.getOrDefault("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open-source licenses") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                listOf(
+                    "AndroidX, Jetpack Compose and Media3 (ExoPlayer)" to "Apache License 2.0 · The Android Open Source Project",
+                    "Coil" to "Apache License 2.0 · Coil Contributors",
+                    "OkHttp" to "Apache License 2.0 · Square, Inc.",
+                    "Kotlin and kotlinx.coroutines" to "Apache License 2.0 · JetBrains s.r.o.",
+                    "Google Play services Auth" to "Android Software Development Kit License · Google",
+                    "Albert Sans" to "SIL Open Font License 1.1 · The Albert Sans Project Authors",
+                ).forEach { (name, license) ->
+                    Text(name, style = MaterialTheme.typography.titleSmall)
+                    Text(license, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Text("Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(10.dp))
+                Text(font, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 8.dp))
+}
+
+@Composable
+private fun Panel(content: @Composable () -> Unit) {
+    Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) { content() }
+    }
+}
+
+@Composable
+private fun SettingRow(icon: ImageVector, title: String, subtitle: String, action: String?, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (action != null) TextButton(onClick = onAction) { Text(action, color = ColorSchemeAccent) }
+        else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = ColorSchemeAccent)
+    }
+}
+
+@Composable
+private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary))
+    }
+}
+
+/** First screen: connect Google Drive. */
+@Composable
+fun WelcomeScreen(vm: AppViewModel) {
+    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(24.dp))
+            BrandTile(76.dp)
+            Spacer(Modifier.height(22.dp))
+            Text("JustViewer", style = MaterialTheme.typography.headlineLarge)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Your Google Drive photos in a fast, familiar gallery.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(32.dp))
+            Feature(Icons.Outlined.Folder, "Pick any Drive folder", "Its photos and videos fill a timeline; its subfolders become albums.")
+            Feature(Icons.Outlined.GridView, "Made for browsing", "Pinch the grid, drag to select, swipe through photos, play videos.")
+            Feature(Icons.Outlined.Lock, "Read-only", "JustViewer never changes, moves or deletes anything in your Drive.")
+            Spacer(Modifier.height(32.dp))
+            Button(
+                onClick = vm::connect,
+                enabled = !vm.connecting,
+                shape = ControlShape,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+            ) {
+                if (vm.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                else Text("Connect Google Drive")
+            }
+            vm.authError?.let {
+                Spacer(Modifier.height(14.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+            }
+            if (BuildConfig.DEBUG) {
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = vm::startDemo) { Text("Try with sample photos", color = ColorSchemeAccent) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Feature(icon: ImageVector, title: String, body: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(icon, null, tint = ColorSchemeAccent) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
