@@ -14,6 +14,9 @@ sealed interface FolderLocation {
     data object SharedDrives : FolderLocation
     data class Search(val text: String) : FolderLocation
 
+    /** The Google Cloud projects the account can see. */
+    data object Projects : FolderLocation
+
     /** The Cloud Storage buckets of a Google Cloud project. */
     data class Buckets(val project: String) : FolderLocation
 }

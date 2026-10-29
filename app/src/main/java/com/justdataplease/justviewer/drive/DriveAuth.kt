@@ -41,6 +41,9 @@ class DriveAuth(private val context: Context) {
     @Volatile var drive = false
     @Volatile var storage = false
 
+    /** Seeing the account's Google Cloud projects, asked for together with Cloud Storage. */
+    @Volatile var projects = false
+
     /** True once Google wants the user to confirm again; background calls then stop until they reconnect. */
     @Volatile var needsConsent = false
         private set
@@ -52,6 +55,7 @@ class DriveAuth(private val context: Context) {
         val scopes = mutableListOf(Scope("email"), Scope("profile"))
         if (drive || add == Access.Drive) scopes += Scope(DRIVE_READONLY)
         if (storage || add == Access.Storage) scopes += Scope(STORAGE_READONLY)
+        if (projects || add == Access.Storage) scopes += Scope(PROJECTS_READONLY)
         return AuthorizationRequest.builder()
             .setRequestedScopes(scopes)
             .apply { account?.let { setAccount(Account(it, "com.google")) } }
@@ -83,6 +87,7 @@ class DriveAuth(private val context: Context) {
         val fresh = result.accessToken ?: return AuthStep.Failed("Google didn't return access.")
         if (DRIVE_READONLY in granted) drive = true
         if (STORAGE_READONLY in granted) storage = true
+        if (PROJECTS_READONLY in granted) projects = true
         when (add) {
             Access.Drive -> if (DRIVE_READONLY !in granted) return AuthStep.Failed("Google Drive access wasn't granted.")
             Access.Storage -> if (STORAGE_READONLY !in granted) return AuthStep.Failed("Cloud Storage access wasn't granted.")
@@ -131,6 +136,7 @@ class DriveAuth(private val context: Context) {
         account = null
         drive = false
         storage = false
+        projects = false
         needsConsent = false
         return old
     }
@@ -146,6 +152,7 @@ class DriveAuth(private val context: Context) {
     companion object {
         const val DRIVE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
         const val STORAGE_READONLY = "https://www.googleapis.com/auth/devstorage.read_only"
+        const val PROJECTS_READONLY = "https://www.googleapis.com/auth/cloudplatformprojects.readonly"
         private const val TOKEN_AGE_MS = 45 * 60 * 1000L
     }
 }
@@ -160,6 +167,7 @@ class AuthInterceptor(private val auth: DriveAuth) : Interceptor {
         val host = request.url.host
         val wanted = when {
             host == "storage.googleapis.com" -> auth.storage
+            host == "cloudresourcemanager.googleapis.com" -> auth.projects
             host == "www.googleapis.com" || host.endsWith(".googleusercontent.com") -> auth.drive
             else -> false
         }

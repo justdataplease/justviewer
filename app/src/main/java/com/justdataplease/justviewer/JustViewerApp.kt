@@ -55,6 +55,7 @@ class Services(context: Context) {
         account = prefs.account
         drive = prefs.driveAllowed
         storage = prefs.storageAllowed
+        projects = prefs.projectsAllowed
     }
     val http: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(AuthInterceptor(auth))

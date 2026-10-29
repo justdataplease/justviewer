@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 (versionCode 3), 30 October 2026
+
+- Cloud Storage tab redesigned: one bucket-or-path field, then your Google Cloud projects. Tap a project for its buckets,
+  a bucket for its folders, with breadcrumbs back up (project › bucket › folder). Recent buckets and folders are listed
+  below with their full `gs://` path.
+- Project names come from the Cloud Resource Manager API (`cloudplatformprojects.readonly`, asked for together with
+  Cloud Storage access). Without it, or if listing fails, a project ID field of the same size lists that project's buckets.
+- Fields, buttons and breadcrumbs share one width and left edge; the error buttons are equal halves.
+- Lists already read stay in memory while the picker is open, so going back is instant.
+- Clearer messages when a project's buckets can't be listed or a project ID doesn't exist.
+- 28 unit tests (project IDs and the new error messages).
+
 ## 0.2.0 (versionCode 2), 30 October 2026
 
 - Google Cloud Storage as a second source: "Open Google Cloud Storage" on the start screen and a Cloud Storage tab in the

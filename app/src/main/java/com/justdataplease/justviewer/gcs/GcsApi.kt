@@ -37,6 +37,25 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
             }
             found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
+        FolderLocation.Projects -> {
+            val found = ArrayList<FolderRef>()
+            var token: String? = null
+            do {
+                val page = get(PROJECTS.newBuilder().apply {
+                    addQueryParameter("filter", "lifecycleState:ACTIVE")
+                    addQueryParameter("pageSize", "500")
+                    addQueryParameter("fields", "nextPageToken,projects(projectId,name)")
+                    token?.let { addQueryParameter("pageToken", it) }
+                }.build())
+                val projects = page.optJSONArray("projects") ?: JSONArray()
+                for (i in 0 until projects.length()) {
+                    val p = projects.getJSONObject(i)
+                    found += Gcs.projectRef(p.getString("projectId"), p.optString("name"))
+                }
+                token = page.optString("nextPageToken").ifEmpty { null }
+            } while (token != null)
+            found.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        }
         is FolderLocation.Buckets -> {
             val found = ArrayList<FolderRef>()
             var token: String? = null
@@ -180,6 +199,7 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
     companion object {
         private val BASE = "https://storage.googleapis.com/storage/v1".toHttpUrl()
         private val MEDIA = "https://storage.googleapis.com/download/storage/v1/b".toHttpUrl()
+        private val PROJECTS = "https://cloudresourcemanager.googleapis.com/v1/projects".toHttpUrl()
         private const val OBJECT_FIELDS = "nextPageToken,items(name,contentType,size,timeCreated,updated,metadata)"
         const val HEAD_BYTES = 96 * 1024
         const val MAX_FULL_BYTES = 40L * 1024 * 1024

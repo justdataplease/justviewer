@@ -7,6 +7,7 @@ import com.justdataplease.justviewer.data.IndexCodec
 import com.justdataplease.justviewer.data.LibraryIndex
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,20 @@ class GcsTest {
         assertEquals("summer", p.name)
         assertEquals("my-photos", Gcs.Path("my-photos", "").name)
         assertTrue(p.ref().isGcs)
+    }
+
+    @Test fun projects() {
+        assertEquals("my-photos-123", Gcs.parseProject(" My-Photos-123 "))
+        assertEquals("example.com:photos", Gcs.parseProject("example.com:photos"))
+        assertEquals("justviewer", Gcs.parseProject("https://console.cloud.google.com/storage/browser?project=justviewer&supportedpurview=project"))
+        assertNull(Gcs.parseProject("abc"))
+        assertNull(Gcs.parseProject("1-starts-with-digit"))
+        assertNull(Gcs.parseProject("gs://bucket"))
+        val ref = Gcs.projectRef("my-photos-123", "My photos")
+        assertTrue(ref.isProject)
+        assertFalse(ref.isGcs)
+        assertEquals("my-photos-123", Gcs.projectId(ref))
+        assertEquals("my-photos-123", Gcs.projectRef("my-photos-123", "").name)
     }
 
     @Test fun mediaTypes() {
@@ -87,6 +102,14 @@ class GcsTest {
         assertTrue(Gcs.errorMessage(403, denied).contains("Storage Object Viewer"))
         assertTrue(Gcs.errorMessage(401, null).contains("Allow Cloud Storage"))
         assertTrue(Gcs.errorMessage(404, null).contains("doesn't exist"))
+        val noList = """{"error":{"code":403,"message":"me@example.com does not have storage.buckets.list access to the Google Cloud project."}}"""
+        assertTrue(Gcs.errorMessage(403, noList).contains("list this project's buckets"))
+        val anonymous = """{"error":{"code":401,"message":"Anonymous caller does not have storage.buckets.list access to the Google Cloud project."}}"""
+        assertTrue(Gcs.errorMessage(401, anonymous).contains("this project's buckets"))
+        assertTrue(Gcs.errorMessage(400, """{"error":{"code":400,"message":"Unknown project id: nope-123"}}""").contains("no Google Cloud project"))
+        val disabled = """{"error":{"code":403,"message":"Cloud Resource Manager API has not been used in project 787853905112 before or it is disabled.",
+            "status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED","metadata":{"service":"cloudresourcemanager.googleapis.com"}}]}}"""
+        assertTrue(Gcs.errorMessage(403, disabled).contains("Cloud Resource Manager API"))
     }
 
     @Test fun readDetailsSurviveTheCache() {

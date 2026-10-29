@@ -100,7 +100,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     fun sourceOf(item: Media): MediaSource = if (item.isGcs) services.gcs else drive
     fun sourceOf(location: FolderLocation): MediaSource = when (location) {
         is FolderLocation.Children -> sourceOf(location.folder)
-        is FolderLocation.Buckets -> services.gcs
+        // The sample library has one sample project, holding Google's public sample bucket.
+        FolderLocation.Projects, is FolderLocation.Buckets -> if (demo) services.demo else services.gcs
         else -> drive
     }
     fun mediaUrl(item: Media): String = sourceOf(item).mediaUrl(item)
@@ -109,6 +110,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var driveAllowed by mutableStateOf(prefs.driveAllowed)
         private set
     var storageAllowed by mutableStateOf(prefs.storageAllowed)
+        private set
+    var projectsAllowed by mutableStateOf(prefs.projectsAllowed)
         private set
     private var pendingAccess: Access? = null
     var gcsProject by mutableStateOf(prefs.gcsProject)
@@ -287,8 +290,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun rememberAccess() {
         driveAllowed = services.auth.drive
         storageAllowed = services.auth.storage
+        projectsAllowed = services.auth.projects
         prefs.driveAllowed = driveAllowed
         prefs.storageAllowed = storageAllowed
+        prefs.projectsAllowed = projectsAllowed
     }
 
     private fun onAuth(step: AuthStep) {

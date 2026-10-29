@@ -30,6 +30,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("storage", false)
         set(value) = sp.edit().putBoolean("storage", value).apply()
 
+    /** The account's Google Cloud projects may be listed (asked for with Cloud Storage since 0.3.0). */
+    var projectsAllowed: Boolean
+        get() = sp.getBoolean("projects", false)
+        set(value) = sp.edit().putBoolean("projects", value).apply()
+
     /** The Google Cloud project last used to list buckets. */
     var gcsProject: String
         get() = sp.getString("gcs_project", "").orEmpty()

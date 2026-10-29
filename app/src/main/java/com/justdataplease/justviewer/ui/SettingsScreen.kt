@@ -157,8 +157,12 @@ fun SettingsScreen(vm: AppViewModel) {
                     ) { vm.connect(Access.Drive) }
                     SettingRow(
                         Icons.Outlined.Cloud, "Cloud Storage",
-                        if (vm.storageAllowed) "Read-only access allowed" else "Only public buckets until you allow access",
-                        if (vm.storageAllowed) "" else "Allow",
+                        when {
+                            !vm.storageAllowed -> "Only public buckets until you allow access"
+                            !vm.projectsAllowed -> "Read-only access allowed, without your project list"
+                            else -> "Read-only access allowed, with your project list"
+                        },
+                        if (vm.storageAllowed && vm.projectsAllowed) "" else "Allow",
                     ) { vm.connect(Access.Storage) }
                 }
             }
@@ -191,7 +195,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     Icon(Icons.Outlined.Lock, null, tint = ColorSchemeAccent)
                     Spacer(Modifier.width(16.dp))
                     Text(
-                        "JustViewer asks Google only for read-only access to Drive and Cloud Storage. It never uploads, changes, moves " +
+                        "JustViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
                             "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone.",
                         style = MaterialTheme.typography.bodyMedium,
                     )

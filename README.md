@@ -19,8 +19,9 @@ Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 - **Select** with a long press, drag to extend, or tap a day to take it all; then share, save to the phone, favorite or
   archive. Favorites and Archive are kept on the phone only.
 - **Folders**: browse My Drive, Shared with me and shared drives, search folder names, and switch between recent folders.
-- **Cloud Storage**: open a bucket or `gs://bucket/folder/` path (or list a project's buckets), browse prefixes as
-  folders and open one as the library. Public buckets work without signing in.
+- **Cloud Storage**: browse your Google Cloud projects, then a project's buckets and their prefixes as folders, or type
+  a bucket, `gs://bucket/folder/` path or Console link. Open any of them as the library. Public buckets work without
+  signing in.
 
 The date taken comes from the camera's EXIF time, then from file names such as `IMG_20190714_152133.jpg`, then from
 Drive's created/modified dates.
@@ -37,7 +38,8 @@ on pull to refresh.
 ## Google sign-in
 
 Access uses Google Play services' authorization client with `drive.readonly` and, once Cloud Storage is opened,
-`devstorage.read_only`; each is asked for the first time it is needed. No client id or secret is compiled in: Google matches the app by package name and signing certificate to an Android OAuth client. The setup
+`devstorage.read_only` plus `cloudplatformprojects.readonly` for the project list; each is asked for the first time it is
+needed. No client id or secret is compiled in: Google matches the app by package name and signing certificate to an Android OAuth client. The setup
 (project, clients, consent screen, test users) is in [docs/GOOGLE-CLOUD-SETUP.md](docs/GOOGLE-CLOUD-SETUP.md).
 
 ## Building

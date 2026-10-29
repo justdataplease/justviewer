@@ -3,6 +3,7 @@ package com.justdataplease.justviewer.gcs
 import com.justdataplease.justviewer.data.DateTaken
 import com.justdataplease.justviewer.data.DriveFolder
 import com.justdataplease.justviewer.data.FolderRef
+import com.justdataplease.justviewer.data.GCP_PROJECT
 import com.justdataplease.justviewer.data.GCS
 import com.justdataplease.justviewer.data.Media
 import org.json.JSONObject
@@ -39,6 +40,18 @@ object Gcs {
     }
 
     fun path(ref: FolderRef): Path = parse(ref.id) ?: error("Not a Cloud Storage folder: ${ref.id}")
+
+    fun projectRef(id: String, name: String = id) = FolderRef("$GCP_PROJECT$id", name.ifBlank { id })
+
+    fun projectId(ref: FolderRef): String = ref.id.removePrefix(GCP_PROJECT)
+
+    private val PROJECT_ID = Regex("""[a-z][a-z0-9-]{4,28}[a-z0-9]|[a-z0-9.-]+:[a-z][a-z0-9-]{4,28}[a-z0-9]""")
+
+    /** A project ID as typed, or null; older projects may carry a domain ("example.com:photos"). Console links work too. */
+    fun parseProject(input: String): String? {
+        val s = input.trim().let { it.substringAfter("project=", it).substringBefore('&') }.lowercase()
+        return s.takeIf { PROJECT_ID.matches(it) }
+    }
 
     /** "gs://bucket/a/b/c.jpg" → bucket and object name. */
     fun objectOf(item: Media): Pair<String, String> {
@@ -124,10 +137,15 @@ object Gcs {
         val message = error?.optString("message").orEmpty()
         return when {
             reason == "accessNotConfigured" || "SERVICE_DISABLED" in (body ?: "") || "has not been used in project" in message ->
-                "The Cloud Storage API isn't switched on for JustViewer's Google Cloud project yet."
+                if ("cloudresourcemanager" in (body ?: "")) "The Cloud Resource Manager API isn't switched on for JustViewer's Google Cloud project yet."
+                else "The Cloud Storage API isn't switched on for JustViewer's Google Cloud project yet."
+            code == 401 && "storage.buckets.list" in message -> "Allow Cloud Storage access for your Google account to see this project's buckets."
             code == 401 -> "This bucket isn't public. Allow Cloud Storage access for your Google account first."
             "insufficient" in message.lowercase() && "scope" in message.lowercase() ->
                 "Allow Cloud Storage access for your Google account first."
+            code == 403 && "storage.buckets.list" in message ->
+                "Your Google account can't list this project's buckets. Its owner can give you the Viewer role, or enter a bucket path."
+            code == 400 && "unknown project" in message.lowercase() -> "There's no Google Cloud project with this ID."
             code == 403 && "does not have storage." in message ->
                 "Your Google account can't read this bucket. Its owner can give you the Storage Object Viewer role."
             code == 403 && "requester pays" in message.lowercase() -> "Requester-pays buckets aren't supported."

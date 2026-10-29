@@ -60,12 +60,16 @@ data class Media(
 
 const val GCS = "gs://"
 
+/** Id prefix of a Google Cloud project in the folder picker; projects hold buckets but aren't folders. */
+const val GCP_PROJECT = "gcp:"
+
 /**
  * A library folder: a Drive folder ([driveId] set inside a shared drive), or a Cloud Storage prefix
  * whose id is "gs://bucket/" or "gs://bucket/some/prefix/".
  */
 data class FolderRef(val id: String, val name: String, val driveId: String? = null) {
     val isGcs: Boolean get() = id.startsWith(GCS)
+    val isProject: Boolean get() = id.startsWith(GCP_PROJECT)
 }
 
 /** A folder found while scanning the chosen library folder. */
