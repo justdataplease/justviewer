@@ -1,4 +1,4 @@
-Albert Sans, bundled with JustPhotoViewer (res/font), is under the SIL Open Font License, Version 1.1:
+Albert Sans, bundled with JustAPhotoViewer (res/font), is under the SIL Open Font License, Version 1.1:
 
 Copyright 2021 The Albert Sans Project Authors (https://github.com/usted/Albert-Sans)
 

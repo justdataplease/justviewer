@@ -1,7 +1,7 @@
-# JustPhotoViewer
+# JustAPhotoViewer
 
 Your Google Drive and Google Cloud Storage photos in a fast, Google Photos-style gallery. Pick any Drive folder or Cloud
-Storage path; its photos and videos fill a timeline, and its subfolders become albums. JustPhotoViewer only reads. It never
+Storage path; its photos and videos fill a timeline, and its subfolders become albums. JustAPhotoViewer only reads. It never
 uploads, changes, moves or deletes anything in Drive or Cloud Storage.
 
 Called JustViewer until 0.3.0. The package (`com.justdataplease.justviewer`), this folder and the GitHub repository keep
@@ -29,7 +29,7 @@ Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 The date taken comes from the camera's EXIF time, then from file names such as `IMG_20190714_152133.jpg`, then from
 Drive's created/modified dates.
 
-Cloud Storage keeps no photo metadata or thumbnails, so JustPhotoViewer makes its own:
+Cloud Storage keeps no photo metadata or thumbnails, so JustAPhotoViewer makes its own:
 
 - Grid previews come from the JPEG's embedded EXIF thumbnail (one 96 KB range read), otherwise from the original shrunk
   on the phone; videos show a frame a tenth of the way in. Previews stay in the image cache.

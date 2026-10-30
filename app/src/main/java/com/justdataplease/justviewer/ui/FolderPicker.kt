@@ -219,7 +219,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                     } else Column {
                         Text("Choose a folder", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "JustPhotoViewer shows its photos and videos, subfolders included",
+                            "JustAPhotoViewer shows its photos and videos, subfolders included",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -385,7 +385,7 @@ private fun CloudHome(
             AccessCard(
                 vm,
                 title = "See your projects and buckets",
-                text = "Allow read-only Cloud Storage access for your Google account. JustPhotoViewer never changes your files.",
+                text = "Allow read-only Cloud Storage access for your Google account. JustAPhotoViewer never changes your files.",
                 action = "Allow Cloud Storage",
             )
         } else {
@@ -394,7 +394,7 @@ private fun CloudHome(
                 AccessCard(
                     vm,
                     title = "List your projects",
-                    text = "Allow JustPhotoViewer to see your Google Cloud project names, or enter a project ID below.",
+                    text = "Allow JustAPhotoViewer to see your Google Cloud project names, or enter a project ID below.",
                     action = "Show my projects",
                 )
             }
@@ -528,7 +528,7 @@ private fun Note(text: String, action: String? = null, onAction: () -> Unit = {}
 private fun ConnectDrive(vm: AppViewModel) {
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            "Connect Google Drive to browse your Drive folders. JustPhotoViewer only reads them.",
+            "Connect Google Drive to browse your Drive folders. JustAPhotoViewer only reads them.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -718,8 +718,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 before += item.size
             }
             withContext(Dispatchers.Main) {
-                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/JustPhotoViewer"
-                else "Saved ${items.size} items to Pictures/JustPhotoViewer"
+                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/JustAPhotoViewer"
+                else "Saved ${items.size} items to Pictures/JustAPhotoViewer"
             }
         }
     }
@@ -762,7 +762,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         fun values(dir: String) = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(item.name))
             put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/JustPhotoViewer")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/JustAPhotoViewer")
             put(MediaStore.MediaColumns.DATE_TAKEN, item.takenAt)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }

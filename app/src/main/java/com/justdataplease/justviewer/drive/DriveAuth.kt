@@ -145,7 +145,7 @@ class DriveAuth(private val context: Context) {
         CommonStatusCodes.CANCELED -> "Sign-in was cancelled."
         CommonStatusCodes.NETWORK_ERROR -> "No connection to Google. Check your internet and try again."
         CommonStatusCodes.DEVELOPER_ERROR ->
-            "This copy of JustPhotoViewer isn't registered with Google yet (error 10). Its Android OAuth client is missing in Google Cloud."
+            "This copy of JustAPhotoViewer isn't registered with Google yet (error 10). Its Android OAuth client is missing in Google Cloud."
         else -> e.message ?: "Google sign-in failed (${e.statusCode})."
     }
 

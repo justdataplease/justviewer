@@ -2,9 +2,9 @@
 
 ## 0.3.1 (versionCode 4), 30 October 2026
 
-- The app is now called **JustPhotoViewer** (launcher, start screen, settings, messages). The package name stays
+- The app is now called **JustAPhotoViewer** (launcher, start screen, settings, messages). The package name stays
   `com.justdataplease.justviewer`, so it installs over 0.3.0 and Google sign-in is unchanged. New saves go to
-  Pictures/JustPhotoViewer and Movies/JustPhotoViewer.
+  Pictures/JustAPhotoViewer and Movies/JustAPhotoViewer.
 - Remove a Drive folder or Cloud Storage path you opened before: each recent entry has an × in the folder picker's
   Recent tab, the Cloud Storage tab's Recent list and the home screen's folder menu. Its cached library is deleted from
   the phone too; the open folder only leaves the list. Opening a path again brings it back.
