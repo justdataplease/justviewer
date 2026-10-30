@@ -137,8 +137,8 @@ object Gcs {
         val message = error?.optString("message").orEmpty()
         return when {
             reason == "accessNotConfigured" || "SERVICE_DISABLED" in (body ?: "") || "has not been used in project" in message ->
-                if ("cloudresourcemanager" in (body ?: "")) "The Cloud Resource Manager API isn't switched on for JustViewer's Google Cloud project yet."
-                else "The Cloud Storage API isn't switched on for JustViewer's Google Cloud project yet."
+                if ("cloudresourcemanager" in (body ?: "")) "The Cloud Resource Manager API isn't switched on for JustPhotoViewer's Google Cloud project yet."
+                else "The Cloud Storage API isn't switched on for JustPhotoViewer's Google Cloud project yet."
             code == 401 && "storage.buckets.list" in message -> "Allow Cloud Storage access for your Google account to see this project's buckets."
             code == 401 -> "This bucket isn't public. Allow Cloud Storage access for your Google account first."
             "insufficient" in message.lowercase() && "scope" in message.lowercase() ->

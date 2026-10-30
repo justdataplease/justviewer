@@ -100,6 +100,10 @@ class IndexStore(context: Context) {
         }
     }
 
+    fun delete(folderId: String) {
+        file(folderId).delete()
+    }
+
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
     }

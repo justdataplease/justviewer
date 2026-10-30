@@ -195,7 +195,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     Icon(Icons.Outlined.Lock, null, tint = ColorSchemeAccent)
                     Spacer(Modifier.width(16.dp))
                     Text(
-                        "JustViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
+                        "JustPhotoViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
                             "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -204,7 +204,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
             SectionTitle("About")
             Panel {
-                SettingRow(Icons.Outlined.CheckCircle, "JustViewer ${BuildConfig.VERSION_NAME}", "with ♥ by justdataplease.com", "Licenses") { licenses = true }
+                SettingRow(Icons.Outlined.CheckCircle, "JustPhotoViewer ${BuildConfig.VERSION_NAME}", "with ♥ by justdataplease.com", "Licenses") { licenses = true }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -212,11 +212,11 @@ fun SettingsScreen(vm: AppViewModel) {
 
     if (confirmDisconnect) AlertDialog(
         onDismissRequest = { confirmDisconnect = false },
-        title = { Text(if (vm.demo) "Leave the sample library?" else "Disconnect Google Drive?") },
+        title = { Text(if (vm.demo) "Leave the sample library?" else "Disconnect your Google account?") },
         text = {
             Text(
                 if (vm.demo) "You can connect your Google Drive afterwards."
-                else "JustViewer gives back its Drive access and removes the cached library, thumbnails, favorites and archive from this phone. Nothing in Drive changes.",
+                else "JustPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes.",
             )
         },
         confirmButton = { TextButton(onClick = { confirmDisconnect = false; vm.disconnect() }) { Text(if (vm.demo) "Leave" else "Disconnect") } },
@@ -307,7 +307,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             Spacer(Modifier.height(24.dp))
             BrandTile(76.dp)
             Spacer(Modifier.height(22.dp))
-            Text("JustViewer", style = MaterialTheme.typography.headlineLarge)
+            Text("JustPhotoViewer", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(8.dp))
             Text(
                 "Your Google Drive and Cloud Storage photos in a fast, familiar gallery.",
@@ -318,7 +318,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             Spacer(Modifier.height(32.dp))
             Feature(Icons.Outlined.Folder, "Pick a folder or a bucket", "Any Google Drive folder or Cloud Storage path: its photos and videos fill a timeline, its subfolders become albums.")
             Feature(Icons.Outlined.GridView, "Made for browsing", "Pinch the grid, drag to select, swipe through photos, play videos.")
-            Feature(Icons.Outlined.Lock, "Read-only", "JustViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
+            Feature(Icons.Outlined.Lock, "Read-only", "JustPhotoViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
             Spacer(Modifier.height(32.dp))
             Button(
                 onClick = { vm.connect(Access.Drive) },

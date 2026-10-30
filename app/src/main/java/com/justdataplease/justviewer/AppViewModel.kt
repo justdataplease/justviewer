@@ -544,6 +544,16 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /**
+     * Takes a Drive folder or Cloud Storage path off the recent list and deletes its cached library. The open folder
+     * keeps its cache; it only leaves the list.
+     */
+    fun forgetFolder(ref: FolderRef) {
+        recentFolders = recentFolders.filter { it.id != ref.id }
+        prefs.recentFolders = recentFolders
+        if (ref.id != folder?.id) viewModelScope.launch(Dispatchers.IO) { services.indexStore.delete(ref.id) }
+    }
+
     private fun applyIndex(value: LibraryIndex) {
         index = value
         derive()
@@ -708,8 +718,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 before += item.size
             }
             withContext(Dispatchers.Main) {
-                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/JustViewer"
-                else "Saved ${items.size} items to Pictures/JustViewer"
+                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/JustPhotoViewer"
+                else "Saved ${items.size} items to Pictures/JustPhotoViewer"
             }
         }
     }
@@ -752,7 +762,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         fun values(dir: String) = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(item.name))
             put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/JustViewer")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/JustPhotoViewer")
             put(MediaStore.MediaColumns.DATE_TAKEN, item.takenAt)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }

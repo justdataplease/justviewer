@@ -1,6 +1,6 @@
 # Google Cloud setup
 
-JustViewer reads Google Drive with the restricted `https://www.googleapis.com/auth/drive.readonly` scope and Cloud
+JustPhotoViewer reads Google Drive with the restricted `https://www.googleapis.com/auth/drive.readonly` scope and Cloud
 Storage with `https://www.googleapis.com/auth/devstorage.read_only`, plus `email` and `profile`. Since 0.3.0 it also asks,
 together with Cloud Storage, for `https://www.googleapis.com/auth/cloudplatformprojects.readonly` to list the account's
 projects. Each storage scope is
@@ -33,7 +33,7 @@ A Firebase project `justviewer-app` (number 453508239687) was also created while
   (APIs & Services → Library → "Cloud Resource Manager API"). Without it the app says so and offers a project ID field.
 - Optional, for the consent screen's list: Google Auth Platform → Data Access → add `.../auth/devstorage.read_only` and
   `.../auth/cloudplatformprojects.readonly`.
-- Nothing else is configured for buckets: JustViewer reads them as the signed-in Google account. That account needs
+- Nothing else is configured for buckets: JustPhotoViewer reads them as the signed-in Google account. That account needs
   read access to the bucket (Storage Object Viewer, or owning the project). Listing a project's buckets also needs
   `storage.buckets.list` there (for example the project Viewer role).
 - Public buckets open without signing in (`allUsers` with Storage Object Viewer).

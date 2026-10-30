@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 (versionCode 4), 30 October 2026
+
+- The app is now called **JustPhotoViewer** (launcher, start screen, settings, messages). The package name stays
+  `com.justdataplease.justviewer`, so it installs over 0.3.0 and Google sign-in is unchanged. New saves go to
+  Pictures/JustPhotoViewer and Movies/JustPhotoViewer.
+- Remove a Drive folder or Cloud Storage path you opened before: each recent entry has an × in the folder picker's
+  Recent tab, the Cloud Storage tab's Recent list and the home screen's folder menu. Its cached library is deleted from
+  the phone too; the open folder only leaves the list. Opening a path again brings it back.
+- The Disconnect dialog now says it covers both Google Drive and Cloud Storage access.
+
 ## 0.3.0 (versionCode 3), 30 October 2026
 
 - Cloud Storage tab redesigned: one bucket-or-path field, then your Google Cloud projects. Tap a project for its buckets,

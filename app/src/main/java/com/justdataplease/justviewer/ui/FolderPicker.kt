@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -131,6 +132,13 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
     // Lists already read while the picker is open, so going back is instant; failures are never kept.
     val cache = remember { HashMap<FolderLocation, List<FolderRef>>() }
     val current = path.lastOrNull()
+    val recentTop = source == Source.Recent && current == null && submitted.isBlank()
+
+    /** Removes a recent folder; once none are left the Recent tab goes and the picker moves on. */
+    fun forget(f: FolderRef) {
+        vm.forgetFolder(f)
+        if (source == Source.Recent && vm.recentFolders.isEmpty()) source = if (!driveReady && vm.storageAllowed) Source.Cloud else Source.MyDrive
+    }
 
     // My Drive's root is the top of its list; elsewhere the top is the list of folders with no path.
     val atTop = path.isEmpty() || (path.size == 1 && source == Source.MyDrive)
@@ -211,7 +219,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                     } else Column {
                         Text("Choose a folder", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "JustViewer shows its photos and videos, subfolders included",
+                            "JustPhotoViewer shows its photos and videos, subfolders included",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -251,7 +259,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!searching) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Source.entries.filter { it != Source.Recent || recents.isNotEmpty() }.forEach { s ->
+                    Source.entries.filter { it != Source.Recent || vm.recentFolders.isNotEmpty() }.forEach { s ->
                         FilterChip(
                             selected = source == s && (path.size <= 1 || s == Source.Cloud),
                             onClick = {
@@ -302,7 +310,8 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                         }
                     }
                 }
-                is Listing.Ready -> if (l.folders.isEmpty()) {
+                // The recent list is read live so removing a folder shows at once.
+                is Listing.Ready -> if (recentTop && vm.recentFolders.isEmpty() || !recentTop && l.folders.isEmpty()) {
                     Text(
                         when {
                             submitted.isNotBlank() -> "No folders named like “$submitted”."
@@ -316,13 +325,17 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                         modifier = Modifier.padding(24.dp),
                     )
                 } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    items(l.folders, key = { it.id }) { f ->
+                    items(if (recentTop) vm.recentFolders else l.folders, key = { it.id }) { f ->
                         val icon = when {
                             f.isGcs && (current == null || current.isProject) -> Icons.Outlined.Cloud
                             source == Source.Drives && current == null -> Icons.Outlined.Storage
                             else -> Icons.Outlined.Folder
                         }
-                        FolderRow(f, icon, subtitle = if (f.isGcs && current == null) f.id.trimEnd('/') else null) {
+                        FolderRow(
+                            f, icon,
+                            subtitle = if (f.isGcs && current == null) f.id.trimEnd('/') else null,
+                            onRemove = if (recentTop) ({ forget(f) }) else null,
+                        ) {
                             if (submitted.isNotBlank()) {
                                 searching = false
                                 submitted = ""
@@ -330,7 +343,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                                 source = Source.MyDrive
                                 path.clear()
                             }
-                            if (source == Source.Recent && current == null) {
+                            if (recentTop) {
                                 vm.openFolder(f)
                             } else path.add(f)
                         }
@@ -372,7 +385,7 @@ private fun CloudHome(
             AccessCard(
                 vm,
                 title = "See your projects and buckets",
-                text = "Allow read-only Cloud Storage access for your Google account. JustViewer never changes your files.",
+                text = "Allow read-only Cloud Storage access for your Google account. JustPhotoViewer never changes your files.",
                 action = "Allow Cloud Storage",
             )
         } else {
@@ -381,7 +394,7 @@ private fun CloudHome(
                 AccessCard(
                     vm,
                     title = "List your projects",
-                    text = "Allow JustViewer to see your Google Cloud project names, or enter a project ID below.",
+                    text = "Allow JustPhotoViewer to see your Google Cloud project names, or enter a project ID below.",
                     action = "Show my projects",
                 )
             }
@@ -420,7 +433,7 @@ private fun CloudHome(
         if (recents.isNotEmpty()) {
             item { SectionTitle("Recent") }
             items(recents, key = { "recent:" + it.id }) { f ->
-                FolderRow(f, Icons.Outlined.Cloud, subtitle = f.id.trimEnd('/')) { vm.openFolder(f) }
+                FolderRow(f, Icons.Outlined.Cloud, subtitle = f.id.trimEnd('/'), onRemove = { vm.forgetFolder(f) }) { vm.openFolder(f) }
                 HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
@@ -515,7 +528,7 @@ private fun Note(text: String, action: String? = null, onAction: () -> Unit = {}
 private fun ConnectDrive(vm: AppViewModel) {
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            "Connect Google Drive to browse your Drive folders. JustViewer only reads them.",
+            "Connect Google Drive to browse your Drive folders. JustPhotoViewer only reads them.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -574,7 +587,7 @@ private fun PreviewStrip(preview: FolderPreview) {
 }
 
 @Composable
-private fun FolderRow(folder: FolderRef, icon: ImageVector, subtitle: String? = null, onClick: () -> Unit) {
+private fun FolderRow(folder: FolderRef, icon: ImageVector, subtitle: String? = null, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -589,6 +602,9 @@ private fun FolderRow(folder: FolderRef, icon: ImageVector, subtitle: String? = 
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Recent rows end in a remove button, centred where other rows have their arrow.
+        if (onRemove != null) IconButton(onClick = onRemove, modifier = Modifier.size(40.dp).offset(x = 8.dp)) {
+            Icon(Icons.Outlined.Close, "Remove “${folder.name}” from recent", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

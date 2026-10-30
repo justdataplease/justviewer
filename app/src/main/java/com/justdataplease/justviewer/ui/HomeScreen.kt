@@ -162,7 +162,7 @@ private fun HomeTopBar(vm: AppViewModel) {
                 Box {
                     Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { menu = true }.padding(horizontal = 4.dp, vertical = 2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(folder?.name ?: "JustViewer", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Text(folder?.name ?: "JustPhotoViewer", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Outlined.ArrowDropDown, "Switch folder")
                         }
                         Text(librarySummary(vm), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -172,6 +172,11 @@ private fun HomeTopBar(vm: AppViewModel) {
                             DropdownMenuItem(
                                 text = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { Icon(if (f.isGcs) Icons.Outlined.Cloud else Icons.Outlined.Folder, null) },
+                                trailingIcon = {
+                                    IconButton(onClick = { vm.forgetFolder(f) }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.Outlined.Close, "Remove “${f.name}” from recent", Modifier.size(20.dp))
+                                    }
+                                },
                                 onClick = { menu = false; if (f.id != folder?.id) vm.openFolder(f) },
                             )
                         }
