@@ -68,7 +68,7 @@ class DriveAuth(private val context: Context) {
     } catch (e: ApiException) {
         AuthStep.Failed(describe(e))
     } catch (e: Exception) {
-        AuthStep.Failed(e.message ?: "Couldn't reach Google.")
+        AuthStep.Failed(e.readable("Couldn't reach Google."))
     }
 
     fun fromConsent(data: Intent?, add: Access?): AuthStep = try {
@@ -145,7 +145,7 @@ class DriveAuth(private val context: Context) {
         CommonStatusCodes.CANCELED -> "Sign-in was cancelled."
         CommonStatusCodes.NETWORK_ERROR -> "No connection to Google. Check your internet and try again."
         CommonStatusCodes.DEVELOPER_ERROR ->
-            "This copy of JustAPhotoViewer isn't registered with Google yet (error 10). Its Android OAuth client is missing in Google Cloud."
+            "This copy of JustPhotoViewer isn't registered with Google yet (error 10). Its Android OAuth client is missing in Google Cloud."
         else -> e.message ?: "Google sign-in failed (${e.statusCode})."
     }
 

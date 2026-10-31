@@ -1,3 +1,13 @@
 <resources>
     <color name="icon_background">#1C1F22</color>
+
+    <!-- The native ad card: the app's light surfaces (values-night has the dark ones). -->
+    <color name="ad_card">#FFFFFF</color>
+    <color name="ad_media">#EEF0F2</color>
+    <color name="ad_headline">#15181B</color>
+    <color name="ad_muted">#5B636B</color>
+    <color name="ad_cta">#1C1F22</color>
+    <color name="ad_on_cta">#FFFFFF</color>
+    <color name="ad_badge">#FF8A73</color>
+    <color name="ad_on_badge">#3B0D04</color>
 </resources>

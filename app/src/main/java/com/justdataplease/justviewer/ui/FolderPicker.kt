@@ -74,6 +74,7 @@ import com.justdataplease.justviewer.MediaImages
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.drive.FolderLocation
 import com.justdataplease.justviewer.drive.FolderPreview
+import com.justdataplease.justviewer.drive.readable
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Cloud
@@ -182,7 +183,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Listing.Failed(e.message ?: "Couldn't open this folder.")
+            Listing.Failed(e.readable("Couldn't open this folder."))
         }
         if (current != null && !current.isProject && submitted.isBlank()) {
             preview = runCatching { vm.sourceOf(current).preview(current) }.getOrNull()
@@ -219,7 +220,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                     } else Column {
                         Text("Choose a folder", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "JustAPhotoViewer shows its photos and videos, subfolders included",
+                            "JustPhotoViewer shows its photos and videos, subfolders included",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -385,7 +386,7 @@ private fun CloudHome(
             AccessCard(
                 vm,
                 title = "See your projects and buckets",
-                text = "Allow read-only Cloud Storage access for your Google account. JustAPhotoViewer never changes your files.",
+                text = "Allow read-only Cloud Storage access for your Google account. JustPhotoViewer never changes your files.",
                 action = "Allow Cloud Storage",
             )
         } else {
@@ -394,7 +395,7 @@ private fun CloudHome(
                 AccessCard(
                     vm,
                     title = "List your projects",
-                    text = "Allow JustAPhotoViewer to see your Google Cloud project names, or enter a project ID below.",
+                    text = "Allow JustPhotoViewer to see your Google Cloud project names, or enter a project ID below.",
                     action = "Show my projects",
                 )
             }
@@ -528,7 +529,7 @@ private fun Note(text: String, action: String? = null, onAction: () -> Unit = {}
 private fun ConnectDrive(vm: AppViewModel) {
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            "Connect Google Drive to browse your Drive folders. JustAPhotoViewer only reads them.",
+            "Connect Google Drive to browse your Drive folders. JustPhotoViewer only reads them.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

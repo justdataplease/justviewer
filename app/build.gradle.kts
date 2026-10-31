@@ -13,6 +13,16 @@ val signingProps = Properties().apply { if (signingFile.exists()) signingFile.in
 fun signingValue(env: String, key: String): String? =
     providers.environmentVariable(env).orNull ?: signingProps.getProperty(key)
 
+// AdMob. Debug builds always use Google's test ads, so testing can never count
+// as invalid clicks. Release builds take the real ids from gradle.properties.
+val testAdmob = mapOf(
+    "admob.appId" to "ca-app-pub-3940256099942544~3347511713",
+    "admob.nativeId" to "ca-app-pub-3940256099942544/2247696110",
+    "admob.interstitialId" to "ca-app-pub-3940256099942544/1033173712",
+)
+fun admob(key: String, release: Boolean): String =
+    (if (release) providers.gradleProperty(key).orNull else null) ?: testAdmob.getValue(key)
+
 android {
     namespace = "com.justdataplease.justviewer"
     compileSdk = 36
@@ -21,8 +31,8 @@ android {
         applicationId = "com.justdataplease.justviewer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
     }
 
     // Google ties Drive access to the signing certificate, so debug builds use the suite's shared debug key
@@ -44,7 +54,15 @@ android {
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["admobAppId"] = admob("admob.appId", release = false)
+            buildConfigField("String", "ADMOB_NATIVE_ID", "\"${admob("admob.nativeId", release = false)}\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"${admob("admob.interstitialId", release = false)}\"")
+        }
         release {
+            manifestPlaceholders["admobAppId"] = admob("admob.appId", release = true)
+            buildConfigField("String", "ADMOB_NATIVE_ID", "\"${admob("admob.nativeId", release = true)}\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"${admob("admob.interstitialId", release = true)}\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -87,6 +105,10 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     // Reads dates, camera details and embedded thumbnails from the first bytes of Cloud Storage JPEGs.
     implementation(libs.androidx.exifinterface)
+    // The free version's ads (with Google's consent form) and the one-time Remove ads purchase.
+    implementation(libs.play.services.ads)
+    implementation(libs.ump)
+    implementation(libs.billing)
     testImplementation(libs.junit)
     testImplementation(libs.json)
 }

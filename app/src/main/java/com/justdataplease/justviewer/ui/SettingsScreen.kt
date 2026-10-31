@@ -28,10 +28,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.annotation.ExperimentalCoilApi
@@ -72,9 +75,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val PRIVACY_POLICY = "https://justdataplease.com/apps/justphotoviewer/privacy.html"
+
 @Composable
-fun SettingsScreen(vm: AppViewModel) {
+fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, onRemoveAds: () -> Unit, onAdChoices: () -> Unit) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var cacheBytes by remember { mutableLongStateOf(-1L) }
     var confirmDisconnect by remember { mutableStateOf(false) }
@@ -135,8 +141,11 @@ fun SettingsScreen(vm: AppViewModel) {
                 SettingRow(
                     Icons.Outlined.Photo,
                     if (vm.scanning) "Checking for new photos…" else "Check for new photos",
-                    scanned?.let { "Last checked " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) }
-                        ?: "Not read yet",
+                    scanned?.let {
+                        // Under a minute, Android says "0 minutes ago".
+                        if (System.currentTimeMillis() - it < DateUtils.MINUTE_IN_MILLIS) "Last checked just now"
+                        else "Last checked " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                    } ?: "Not read yet",
                     if (vm.scanning) null else "Check",
                 ) { vm.refresh() }
                 if (vm.storageAllowed || folder?.isGcs == true) SwitchRow(
@@ -189,22 +198,38 @@ fun SettingsScreen(vm: AppViewModel) {
                 )
             }
 
+            SectionTitle("Ads")
+            Panel {
+                SettingRow(
+                    Icons.Outlined.FavoriteBorder, "Remove ads",
+                    if (adsRemoved) "Bought. No ads on this Google account." else "Pay once, no ads for good",
+                    if (adsRemoved) "" else "Open",
+                    onRemoveAds,
+                )
+                // Where the law gives people the right to change their ad consent later.
+                if (adChoices && !adsRemoved) SettingRow(Icons.Outlined.Tune, "Ad choices", "Change your ad consent", "Change", onAdChoices)
+            }
+
             SectionTitle("Privacy")
             Panel {
                 Row {
                     Icon(Icons.Outlined.Lock, null, tint = ColorSchemeAccent)
                     Spacer(Modifier.width(16.dp))
                     Text(
-                        "JustAPhotoViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
-                            "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone.",
+                        "JustPhotoViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
+                            "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone. " +
+                            (if (adsRemoved) "" else "Ads come from Google AdMob, which gets your device's advertising ID and approximate location, never your photos."),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { runCatching { uriHandler.openUri(PRIVACY_POLICY) } }) { Text("Privacy policy", color = ColorSchemeAccent) }
                 }
             }
 
             SectionTitle("About")
             Panel {
-                SettingRow(Icons.Outlined.CheckCircle, "JustAPhotoViewer ${BuildConfig.VERSION_NAME}", "with ♥ by justdataplease.com", "Licenses") { licenses = true }
+                SettingRow(Icons.Outlined.CheckCircle, "JustPhotoViewer ${BuildConfig.VERSION_NAME}", "with ♥ by justdataplease.com", "Licenses") { licenses = true }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -216,7 +241,7 @@ fun SettingsScreen(vm: AppViewModel) {
         text = {
             Text(
                 if (vm.demo) "You can connect your Google Drive afterwards."
-                else "JustAPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes.",
+                else "JustPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes.",
             )
         },
         confirmButton = { TextButton(onClick = { confirmDisconnect = false; vm.disconnect() }) { Text(if (vm.demo) "Leave" else "Disconnect") } },
@@ -240,6 +265,7 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
                     "OkHttp" to "Apache License 2.0 · Square, Inc.",
                     "Kotlin and kotlinx.coroutines" to "Apache License 2.0 · JetBrains s.r.o.",
                     "Google Play services Auth" to "Android Software Development Kit License · Google",
+                    "Google Mobile Ads SDK, User Messaging Platform and Play Billing Library" to "Android Software Development Kit License · Google",
                     "Albert Sans" to "SIL Open Font License 1.1 · The Albert Sans Project Authors",
                 ).forEach { (name, license) ->
                     Text(name, style = MaterialTheme.typography.titleSmall)
@@ -307,7 +333,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             Spacer(Modifier.height(24.dp))
             BrandTile(76.dp)
             Spacer(Modifier.height(22.dp))
-            Text("JustAPhotoViewer", style = MaterialTheme.typography.headlineLarge)
+            Text("JustPhotoViewer", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(8.dp))
             Text(
                 "Your Google Drive and Cloud Storage photos in a fast, familiar gallery.",
@@ -318,7 +344,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             Spacer(Modifier.height(32.dp))
             Feature(Icons.Outlined.Folder, "Pick a folder or a bucket", "Any Google Drive folder or Cloud Storage path: its photos and videos fill a timeline, its subfolders become albums.")
             Feature(Icons.Outlined.GridView, "Made for browsing", "Pinch the grid, drag to select, swipe through photos, play videos.")
-            Feature(Icons.Outlined.Lock, "Read-only", "JustAPhotoViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
+            Feature(Icons.Outlined.Lock, "Read-only", "JustPhotoViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
             Spacer(Modifier.height(32.dp))
             Button(
                 onClick = { vm.connect(Access.Drive) },

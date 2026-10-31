@@ -46,3 +46,12 @@ interface DriveSource : MediaSource {
 }
 
 class DriveException(val code: Int, message: String) : java.io.IOException(message)
+
+/** A message for people, not Java's: network failures read as such, the rest keep their own words or [fallback]. */
+fun Throwable.readable(fallback: String): String = when (this) {
+    is java.net.UnknownHostException, is java.net.ConnectException, is java.net.NoRouteToHostException ->
+        "No internet connection. Check it and try again."
+    is java.net.SocketTimeoutException, is java.io.InterruptedIOException -> "Google didn't answer in time. Try again."
+    is javax.net.ssl.SSLException -> "Couldn't connect securely to Google. Check the network and try again."
+    else -> message?.takeIf { it.isNotBlank() } ?: fallback
+}

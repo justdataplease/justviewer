@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -97,15 +98,19 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.justdataplease.justviewer.AlbumKey
 import com.justdataplease.justviewer.AppViewModel
+import com.google.android.gms.ads.nativead.NativeAd
 import com.justdataplease.justviewer.MediaImages
+import com.justdataplease.justviewer.ads.Ads
 import com.justdataplease.justviewer.Route
 import com.justdataplease.justviewer.data.Album
 import com.justdataplease.justviewer.data.Media
 import java.text.NumberFormat
 
 @Composable
-fun HomeScreen(vm: AppViewModel) {
+fun HomeScreen(vm: AppViewModel, ad: NativeAd?, onRemoveAds: () -> Unit) {
+    val context = LocalContext.current
     var selection by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(Unit) { Ads.refresh(context.applicationContext) }
     val tabItems = when (vm.tab) {
         0 -> vm.timeline
         2 -> vm.searchResults
@@ -141,8 +146,8 @@ fun HomeScreen(vm: AppViewModel) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             StatusBanner(vm)
             when (vm.tab) {
-                0 -> PhotosTab(vm, selection) { selection = it }
-                1 -> AlbumsTab(vm)
+                0 -> PhotosTab(vm, selection, ad, onRemoveAds) { selection = it }
+                1 -> AlbumsTab(vm, ad, onRemoveAds)
                 else -> SearchTab(vm, selection) { selection = it }
             }
         }
@@ -162,7 +167,7 @@ private fun HomeTopBar(vm: AppViewModel) {
                 Box {
                     Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { menu = true }.padding(horizontal = 4.dp, vertical = 2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(folder?.name ?: "JustAPhotoViewer", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Text(folder?.name ?: "JustPhotoViewer", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Outlined.ArrowDropDown, "Switch folder")
                         }
                         Text(librarySummary(vm), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -183,7 +188,7 @@ private fun HomeTopBar(vm: AppViewModel) {
                         if (vm.recentFolders.isNotEmpty()) HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text("Choose another folder…") },
-                            leadingIcon = { Icon(Icons.Outlined.PhotoAlbum, null) },
+                            leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) },
                             onClick = { menu = false; vm.push(Route.Picker(firstRun = false, cloudStorage = folder?.isGcs == true)) },
                         )
                     }
@@ -265,7 +270,7 @@ private fun Banner(text: String, action: String, onAction: () -> Unit, container
 }
 
 @Composable
-private fun PhotosTab(vm: AppViewModel, selection: Set<String>, onSelection: (Set<String>) -> Unit) {
+private fun PhotosTab(vm: AppViewModel, selection: Set<String>, ad: NativeAd?, onRemoveAds: () -> Unit, onSelection: (Set<String>) -> Unit) {
     val index = vm.index
     val items = vm.timeline
     var pulled by remember { mutableStateOf(false) }
@@ -291,7 +296,12 @@ private fun PhotosTab(vm: AppViewModel, selection: Set<String>, onSelection: (Se
                 favorites = vm.favorites,
                 onOpen = { vm.openViewer(items, it) },
                 state = vm.photosGrid,
-                top = if (vm.memories.isNotEmpty()) ({ MemoriesRow(vm.memories) { m -> vm.openViewer(m.items, 0, slideshow = true) } }) else null,
+                top = if (vm.memories.isNotEmpty() || ad != null) ({
+                    Column {
+                        if (vm.memories.isNotEmpty()) MemoriesRow(vm.memories) { m -> vm.openViewer(m.items, 0, slideshow = true) }
+                        ad?.let { NativeAdCard(it, onRemoveAds, Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) }
+                    }
+                }) else null,
                 revealId = vm.revealId,
                 onRevealed = { vm.revealId = null },
             )
@@ -300,7 +310,7 @@ private fun PhotosTab(vm: AppViewModel, selection: Set<String>, onSelection: (Se
 }
 
 @Composable
-private fun AlbumsTab(vm: AppViewModel) {
+private fun AlbumsTab(vm: AppViewModel, ad: NativeAd?, onRemoveAds: () -> Unit) {
     val context = LocalContext.current
     if (vm.index == null) {
         LoadingState("Reading your folders", "Albums appear once the folder has been read")
@@ -338,6 +348,7 @@ private fun AlbumsTab(vm: AppViewModel) {
                 }
             }
         }
+        if (ad != null) item(span = { GridItemSpan(maxLineSpan) }) { NativeAdCard(ad, onRemoveAds) }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
                 if (vm.albums.isEmpty()) "Subfolders with photos appear here as albums." else "Albums",

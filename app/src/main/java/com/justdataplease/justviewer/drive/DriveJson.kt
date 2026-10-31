@@ -67,10 +67,10 @@ object DriveJson {
         val message = error?.optString("message").orEmpty()
         return when {
             reason == "accessNotConfigured" || "SERVICE_DISABLED" in (body ?: "") || "has not been used in project" in message ->
-                "The Google Drive API isn't switched on for JustAPhotoViewer's Google Cloud project yet."
+                "The Google Drive API isn't switched on for JustPhotoViewer's Google Cloud project yet."
             code == 401 -> "Google Drive access has expired. Reconnect your account."
             reason == "insufficientPermissions" || reason == "insufficientFilePermissions" ->
-                "JustAPhotoViewer doesn't have permission to read this Drive folder."
+                "JustPhotoViewer doesn't have permission to read this Drive folder."
             code == 404 -> "This folder is no longer available in Google Drive."
             code == 429 || reason.contains("rateLimitExceeded", ignoreCase = true) -> "Google Drive is busy. Try again in a minute."
             message.isNotEmpty() -> message

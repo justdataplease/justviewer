@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (versionCode 5), 31 October 2026
+
+First Google Play build (internal testing).
+
+- The app is called **JustPhotoViewer** again (launcher, start screen, settings, messages); saves go to Pictures/JustPhotoViewer and
+  Movies/JustPhotoViewer. Package, folder and repository keep `justviewer`.
+- Ads in the free version, as in Just a Toolbox: Google's consent form where the law asks for one, one native card above the
+  timeline and the albums, and a full-screen ad at most every five minutes, only after closing a photo or leaving an album.
+- **Remove ads**: a one-time Google Play purchase (`remove_ads`) that switches every ad off, restores on any phone with the
+  same Google account, with Restore purchase. Settings › Ads opens it and shows Ad choices where consent can be changed.
+- Settings › Privacy links the privacy policy and says what AdMob receives.
+- Dark theme: the start screen's title and feature headings were black on black; every screen now inherits the theme's text colour.
+- "Last checked just now" instead of "0 minutes ago"; the folder menu's "Choose another folder…" has a folder icon.
+- Network failures read as such ("No internet connection…", "Google didn't answer in time…") instead of Java exception text.
+- 29 unit tests (1 new for the network messages).
+
 ## 0.3.1 (versionCode 4), 30 October 2026
 
 - The app is now called **JustAPhotoViewer** (launcher, start screen, settings, messages). The package name stays

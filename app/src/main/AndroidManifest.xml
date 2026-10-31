@@ -13,6 +13,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.JustViewer">
 
+        <!-- AdMob app id (Google's test id in debug builds). -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
+
         <!-- Rotation keeps the activity so a playing video and the viewer position survive it. -->
         <activity
             android:name=".MainActivity"

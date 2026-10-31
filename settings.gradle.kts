@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "JustAPhotoViewer"
+rootProject.name = "JustPhotoViewer"
 include(":app")

@@ -73,4 +73,13 @@ class DriveJsonTest {
         val back = IndexCodec.decode(IndexCodec.encode(index))!!
         assertEquals(index, back)
     }
+
+    @Test
+    fun networkFailuresReadAsSuch() {
+        val offline = java.net.UnknownHostException("Unable to resolve host \"storage.googleapis.com\": No address associated with hostname")
+        assertEquals("No internet connection. Check it and try again.", offline.readable("Couldn't open this folder."))
+        assertEquals("Google didn't answer in time. Try again.", java.net.SocketTimeoutException("timeout").readable("x"))
+        assertEquals("No access to this folder.", DriveException(403, "No access to this folder.").readable("x"))
+        assertEquals("Couldn't open this folder.", RuntimeException().readable("Couldn't open this folder."))
+    }
 }

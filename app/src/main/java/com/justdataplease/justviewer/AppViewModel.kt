@@ -38,6 +38,7 @@ import com.justdataplease.justviewer.gcs.GcsApi
 import com.justdataplease.justviewer.gcs.GcsThumbs
 import com.justdataplease.justviewer.gcs.PhotoExif
 import com.justdataplease.justviewer.drive.await
+import com.justdataplease.justviewer.drive.readable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,6 +76,8 @@ sealed interface Route {
         val grid = LazyGridState()
     }
     data object Settings : Route
+    /** The one-time Remove ads purchase. */
+    data object RemoveAds : Route
     data class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false) : Route
 }
 
@@ -310,7 +313,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 // Drive knows the account's name and picture; a Cloud Storage-only sign-in has Google's sign-in details.
                 val fetched = if (services.auth.drive && !demo) runCatching { drive.user() } else Result.success(step.user)
                 connecting = false
-                fetched.onFailure { authError = it.message }
+                fetched.onFailure { authError = it.readable("Couldn't reach Google.") }
                 val signedIn = fetched.getOrNull() ?: step.user
                 if (signedIn == null && fetched.isFailure) return@launch
                 needsReconnect = false
@@ -436,7 +439,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                scanError = e.message ?: "Couldn't read the folder."
+                scanError = e.readable("Couldn't read the folder.")
                 if (services.auth.needsConsent) needsReconnect = true
             } finally {
                 scanning = false
@@ -718,8 +721,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 before += item.size
             }
             withContext(Dispatchers.Main) {
-                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/JustAPhotoViewer"
-                else "Saved ${items.size} items to Pictures/JustAPhotoViewer"
+                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/JustPhotoViewer"
+                else "Saved ${items.size} items to Pictures/JustPhotoViewer"
             }
         }
     }
@@ -749,7 +752,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = e.message ?: "Couldn't download the file."
+                message = e.readable("Couldn't download the file.")
             } finally {
                 transferLabel = null
             }
@@ -762,7 +765,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         fun values(dir: String) = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(item.name))
             put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/JustAPhotoViewer")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/JustPhotoViewer")
             put(MediaStore.MediaColumns.DATE_TAKEN, item.takenAt)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
