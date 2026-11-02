@@ -6,8 +6,13 @@ import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.data.LibraryIndex
 import com.justdataplease.justviewer.data.Media
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
@@ -18,12 +23,14 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Google Drive REST API v3, read-only. The OkHttp client adds the access token (see AuthInterceptor). */
-class DriveApi(private val http: OkHttpClient) : DriveSource {
+class DriveApi(private val http: OkHttpClient, private val retryWait: Long = 1_000) : DriveSource {
 
     override suspend fun user(): DriveUser {
         val user = get("/about", mapOf("fields" to "user(displayName,emailAddress,photoLink)")).optJSONObject("user")
@@ -34,6 +41,13 @@ class DriveApi(private val http: OkHttpClient) : DriveSource {
     override suspend fun myDrive(): FolderRef {
         val root = get("/files/root", mapOf("fields" to "id"))
         return FolderRef(root.getString("id"), "My Drive")
+    }
+
+    /** A folder by its ID, for links. A shared drive's folder is listed like any shared folder, without the drive. */
+    suspend fun folderRef(id: String): FolderRef {
+        val f = get("/files/$id", mapOf("fields" to "id,name,mimeType", "supportsAllDrives" to "true"))
+        if (f.optString("mimeType") != DriveJson.FOLDER_MIME) throw DriveException(400, "This link opens a file, not a folder.")
+        return FolderRef(f.getString("id"), f.optString("name").ifEmpty { "Shared folder" })
     }
 
     override suspend fun folders(location: FolderLocation): List<FolderRef> {
@@ -85,34 +99,77 @@ class DriveApi(private val http: OkHttpClient) : DriveSource {
         return FolderPreview(items.sortedByDescending { it.takenAt }, more)
     }
 
-    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (found: Int) -> Unit): LibraryIndex {
+    /**
+     * Reads the tree a level at a time, several requests at once; a page Google is slow or busy with is asked again.
+     * Drive answers some big requests with "Internal Error" or not in time, again and again, so a request that keeps
+     * failing is split into fewer folders and smaller pages, and the rest of the read stays that small. A folder that
+     * fails even alone, in pages of 100, is left out; the read goes on and ends with [PartlyRead].
+     */
+    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (soFar: LibraryIndex) -> Unit): LibraryIndex = coroutineScope {
         val folders = LinkedHashMap<String, DriveFolder>()
         folders[root.id] = DriveFolder(root.id, root.name, null)
-        val queue = ArrayDeque(listOf(root.id))
         val items = ArrayList<Media>()
         val seen = HashSet<String>()
-        while (queue.isNotEmpty()) {
-            // One request covers several folders; Drive rejects queries with too many "in parents" terms.
-            val batch = buildList { while (size < SCAN_BATCH && queue.isNotEmpty()) add(queue.removeFirst()) }
+        val lock = Any()
+        val gate = Semaphore(SCAN_PARALLEL)
+        val batchSize = AtomicInteger(SCAN_BATCH)
+        val pageSize = AtomicInteger(SCAN_PAGE)
+        val skipped = ArrayList<DriveException>()
+        var level = listOf(root.id)
+
+        suspend fun read(batch: List<String>, page: Int, next: MutableList<String>) {
+            val smallest = batch.size == 1 && page <= SCAN_PAGE_MIN
             val batchSet = batch.toSet()
-            list(DriveJson.childrenQuery(batch, includeSubfolders), DriveJson.MEDIA_FIELDS, root.driveId) { files ->
-                for (i in 0 until files.length()) {
-                    val f = files.getJSONObject(i)
-                    val id = f.optString("id")
-                    if (!seen.add(id)) continue
-                    val parents = f.optJSONArray("parents")
-                    val parent = (0 until (parents?.length() ?: 0)).map { parents!!.getString(it) }.firstOrNull { it in batchSet }
-                    if (f.optString("mimeType") == DriveJson.FOLDER_MIME) {
-                        folders[id] = DriveFolder(id, f.optString("name"), parent)
-                        queue += id
-                    } else {
-                        DriveJson.parseMedia(f, parent)?.let(items::add)
+            try {
+                list(
+                    DriveJson.childrenQuery(batch, includeSubfolders), DriveJson.MEDIA_FIELDS, root.driveId,
+                    pageSize = page, tries = if (smallest) SCAN_TRIES else SPLIT_TRIES,
+                ) { files ->
+                    synchronized(lock) {
+                        for (i in 0 until files.length()) {
+                            val f = files.getJSONObject(i)
+                            val id = f.optString("id")
+                            if (!seen.add(id)) continue
+                            val parents = f.optJSONArray("parents")
+                            val parent = (0 until (parents?.length() ?: 0)).map { parents!!.getString(it) }.firstOrNull { it in batchSet }
+                            if (f.optString("mimeType") == DriveJson.FOLDER_MIME) {
+                                folders[id] = DriveFolder(id, f.optString("name"), parent)
+                                next += id
+                            } else {
+                                DriveJson.parseMedia(f, parent)?.let(items::add)
+                            }
+                        }
+                        onProgress(LibraryIndex(root, includeSubfolders, ArrayList(items), LinkedHashMap(folders), 0))
                     }
                 }
-                onProgress(items.size)
+            } catch (e: IOException) {
+                val failed = (e is DriveException && e.busy) || e is InterruptedIOException
+                if (!failed) throw e
+                if (smallest) {
+                    // Drive's own error on one folder: read the rest. No answer in time is the network, which stops the read.
+                    if (e is DriveException && e.code >= 500) synchronized(lock) { skipped += e } else throw e
+                    return
+                }
+                // A quarter of the folders and of the page. Pages already read come again; files seen before are skipped.
+                val smallerPage = pageSize.updateAndGet { minOf(it, maxOf(SCAN_PAGE_MIN, page / 4)) }
+                val smallerBatch = if (batch.size == 1) 1 else batchSize.updateAndGet { minOf(it, (batch.size + 3) / 4) }
+                batch.chunked(smallerBatch).forEach { read(it, smallerPage, next) }
             }
         }
-        return LibraryIndex(root, includeSubfolders, items, folders, System.currentTimeMillis())
+
+        while (level.isNotEmpty()) {
+            val next = ArrayList<String>()
+            // One request covers several folders; Drive rejects queries with too many "in parents" terms.
+            level.chunked(batchSize.get()).map { batch ->
+                launch { gate.withPermit { read(batch, pageSize.get(), next) } }
+            }.joinAll()
+            level = next
+        }
+        if (skipped.isNotEmpty()) {
+            if (items.isEmpty() && folders.size == 1) throw skipped.first()
+            throw PartlyRead(skipped.size, skipped.first())
+        }
+        LibraryIndex(root, includeSubfolders, items, folders, System.currentTimeMillis())
     }
 
     override suspend fun contentSearch(text: String, root: FolderRef): Set<String> {
@@ -153,15 +210,17 @@ class DriveApi(private val http: OkHttpClient) : DriveSource {
         allDrives: Boolean = false,
         limit: Int = Int.MAX_VALUE,
         onMore: () -> Unit = {},
+        pageSize: Int = 1000,
+        tries: Int = TRIES,
         onPage: (JSONArray) -> Unit,
     ) {
         var token: String? = null
         var count = 0
         do {
-            val page = get("/files", buildMap {
+            val page = get("/files", tries = tries, params = buildMap {
                 put("q", q)
                 put("fields", "nextPageToken,files($fields)")
-                put("pageSize", minOf(1000, limit - count).toString())
+                put("pageSize", minOf(pageSize, limit - count).toString())
                 put("supportsAllDrives", "true")
                 put("includeItemsFromAllDrives", "true")
                 when {
@@ -178,19 +237,31 @@ class DriveApi(private val http: OkHttpClient) : DriveSource {
         } while (token != null && count < limit)
     }
 
-    private suspend fun get(path: String, params: Map<String, String>): JSONObject {
+    private suspend fun get(path: String, params: Map<String, String>, tries: Int = TRIES): JSONObject {
         val url = "$BASE$path".toHttpUrl().newBuilder().apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
-        val response = http.newCall(Request.Builder().url(url).build()).await()
-        return response.use {
-            val body = withContext(Dispatchers.IO) { it.body?.string() }
-            if (!it.isSuccessful) throw DriveException(it.code, DriveJson.errorMessage(it.code, body))
-            JSONObject(body ?: "{}")
+        return retrying(tries, retryWait) {
+            http.newCall(Request.Builder().url(url).build()).await().use {
+                val body = withContext(Dispatchers.IO) { it.body?.string() }
+                if (!it.isSuccessful) throw DriveException(it.code, DriveJson.errorMessage(it.code, body), DriveJson.busy(it.code, body))
+                JSONObject(body ?: "{}")
+            }
         }
     }
 
     private companion object {
         const val BASE = "https://www.googleapis.com/drive/v3"
         const val SCAN_BATCH = 25
+        const val SCAN_PARALLEL = 4
+        const val SCAN_PAGE = 1000
+        const val SCAN_PAGE_MIN = 100
+
+        /**
+         * Screens wait a few seconds at most; a folder read asks twice before making the request smaller, and waits out
+         * about half a minute of trouble on its smallest one.
+         */
+        const val TRIES = 3
+        const val SPLIT_TRIES = 2
+        const val SCAN_TRIES = 6
     }
 }
 

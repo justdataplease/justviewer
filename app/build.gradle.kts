@@ -23,6 +23,12 @@ val testAdmob = mapOf(
 fun admob(key: String, release: Boolean): String =
     (if (release) providers.gradleProperty(key).orNull else null) ?: testAdmob.getValue(key)
 
+// The Drive API key for shared links opened without signing in, from the git-ignored local.properties (or
+// JUSTVIEWER_DRIVE_API_KEY). Google limits it to the Drive API and this app's signing certificates. Without it,
+// shared Drive links say they need a key; public buckets still open.
+val localProps = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
+val driveApiKey: String = providers.environmentVariable("JUSTVIEWER_DRIVE_API_KEY").orNull ?: localProps.getProperty("drive.apiKey", "")
+
 android {
     namespace = "com.justdataplease.justviewer"
     compileSdk = 36
@@ -31,8 +37,9 @@ android {
         applicationId = "com.justdataplease.justviewer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 8
+        versionName = "0.5.2"
+        buildConfigField("String", "DRIVE_API_KEY", "\"$driveApiKey\"")
     }
 
     // Google ties Drive access to the signing certificate, so debug builds use the suite's shared debug key

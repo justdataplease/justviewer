@@ -46,8 +46,10 @@ import com.justdataplease.justviewer.ui.AlbumScreen
 import com.justdataplease.justviewer.ui.ColorSchemeAccent
 import com.justdataplease.justviewer.ui.FolderPickerScreen
 import com.justdataplease.justviewer.ui.HomeScreen
+import com.justdataplease.justviewer.ui.OwnProjectScreen
 import com.justdataplease.justviewer.ui.RemoveAdsScreen
 import com.justdataplease.justviewer.ui.SettingsScreen
+import com.justdataplease.justviewer.ui.SharedLinkScreen
 import com.justdataplease.justviewer.ui.ViewerScreen
 import com.justdataplease.justviewer.ui.ViewerTheme
 import com.justdataplease.justviewer.ui.WelcomeScreen
@@ -79,6 +81,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // A purchase made or refunded elsewhere shows up here.
         removeAds.refresh()
+        vm.onResumed()
     }
 
     override fun onDestroy() {
@@ -150,6 +153,8 @@ private fun App(vm: AppViewModel, removeAds: RemoveAds, onExit: () -> Unit) {
                     onAdChoices = { Ads.showPrivacyOptions(activity) },
                 )
                 Route.RemoveAds -> RemoveAdsScreen(removeAds) { vm.back() }
+                Route.SharedLink -> SharedLinkScreen(vm)
+                Route.OwnProject -> OwnProjectScreen(vm)
                 is Route.Viewer -> ViewerScreen(vm, route.items, route.start, route.slideshow) { vm.closeViewer(it) }
             }
         }

@@ -14,6 +14,7 @@ import com.justdataplease.justviewer.data.Prefs
 import com.justdataplease.justviewer.data.Thumbs
 import com.justdataplease.justviewer.demo.DemoDrive
 import com.justdataplease.justviewer.demo.DemoImages
+import com.justdataplease.justviewer.drive.ApiKeyInterceptor
 import com.justdataplease.justviewer.drive.AuthInterceptor
 import com.justdataplease.justviewer.drive.DriveApi
 import com.justdataplease.justviewer.drive.DriveAuth
@@ -51,7 +52,7 @@ class JustViewerApp : Application(), ImageLoaderFactory {
 class Services(context: Context) {
     val prefs = Prefs(context)
     val indexStore = IndexStore(context)
-    val auth = DriveAuth(context).apply {
+    val auth = DriveAuth(context, prefs).apply {
         account = prefs.account
         drive = prefs.driveAllowed
         storage = prefs.storageAllowed
@@ -59,6 +60,8 @@ class Services(context: Context) {
     }
     val http: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(AuthInterceptor(auth))
+        // Shared Drive links without a sign-in go out with the app's restricted API key instead.
+        .addInterceptor(ApiKeyInterceptor(context, BuildConfig.DRIVE_API_KEY) { auth.drive })
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()

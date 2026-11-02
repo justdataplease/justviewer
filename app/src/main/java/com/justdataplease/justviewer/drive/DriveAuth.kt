@@ -13,7 +13,12 @@ import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
 import com.justdataplease.justviewer.data.DriveUser
+import com.justdataplease.justviewer.data.OwnClient
+import com.justdataplease.justviewer.data.Prefs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
@@ -30,9 +35,14 @@ sealed interface AuthStep {
 /**
  * Read-only Google Drive and Cloud Storage access through Google Play services' authorization client. Google matches
  * the request to an Android OAuth client by package name and signing certificate, so no client id is embedded.
+ * With [own] set, sign-in goes through the person's own Google Cloud project instead (see [OwnClientAuth]).
  */
-class DriveAuth(private val context: Context) {
+class DriveAuth(private val context: Context, private val prefs: Prefs) {
     private val client = Identity.getAuthorizationClient(context)
+    private val ownAuth = OwnClientAuth(context)
+
+    /** The person's own Google Cloud client; null signs in through JustPhotoViewer's project. */
+    @Volatile var own: OwnClient? = prefs.ownClient
 
     /** The Google account in use, or null to let Google ask. */
     @Volatile var account: String? = null
@@ -63,12 +73,62 @@ class DriveAuth(private val context: Context) {
     }
 
     /** Signs in, adding [add] to what the account has already allowed (null just renews access). */
-    suspend fun authorize(add: Access? = null): AuthStep = try {
-        accept(client.authorize(request(add)).await(), add)
-    } catch (e: ApiException) {
-        AuthStep.Failed(describe(e))
-    } catch (e: Exception) {
-        AuthStep.Failed(e.readable("Couldn't reach Google."))
+    suspend fun authorize(add: Access? = null): AuthStep {
+        own?.let { return authorizeOwn(it, add) }
+        return try {
+            var result = client.authorize(request(add)).await()
+            // Play services can hand back a token it cached before a Disconnect, which Google has already revoked. A
+            // Connect tap drops it and asks again, so Google shows its consent screen instead of the first call failing.
+            if (add != null && !result.hasResolution()) result.accessToken?.let { cached ->
+                withContext(Dispatchers.IO) { runCatching { GoogleAuthUtil.clearToken(context, cached) } }
+                result = client.authorize(request(add)).await()
+            }
+            accept(result, add)
+        } catch (e: ApiException) {
+            AuthStep.Failed(describe(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AuthStep.Failed(e.readable("Couldn't reach Google."))
+        }
+    }
+
+    /** The own-project sign-in: renewing uses the stored refresh token, anything new opens Google in the browser. */
+    private suspend fun authorizeOwn(own: OwnClient, add: Access?): AuthStep {
+        if (add == null) {
+            val renewed = withContext(Dispatchers.IO) { refresh(stale = null) }
+            return when {
+                renewed != null -> AuthStep.Granted(account, null)
+                needsConsent -> AuthStep.Failed("Sign in again with your Google Cloud project.")
+                else -> AuthStep.Failed("Couldn't reach Google.")
+            }
+        }
+        val scopes = buildList {
+            addAll(listOf("openid", "email", "profile"))
+            if (drive || add == Access.Drive) add(DRIVE_READONLY)
+            if (storage || add == Access.Storage) add(STORAGE_READONLY)
+            if (projects || add == Access.Storage) add(PROJECTS_READONLY)
+        }
+        val grant = try {
+            ownAuth.signIn(own, scopes, account)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return AuthStep.Failed(e.readable("Couldn't sign in with your Google Cloud project."))
+        }
+        if (DRIVE_READONLY in grant.scopes) drive = true
+        if (STORAGE_READONLY in grant.scopes) storage = true
+        if (PROJECTS_READONLY in grant.scopes) projects = true
+        when (add) {
+            Access.Drive -> if (DRIVE_READONLY !in grant.scopes) return AuthStep.Failed("Google Drive access wasn't granted.")
+            Access.Storage -> if (STORAGE_READONLY !in grant.scopes) return AuthStep.Failed("Cloud Storage access wasn't granted.")
+        }
+        token = grant.accessToken
+        tokenTime = System.currentTimeMillis()
+        needsConsent = false
+        grant.refreshToken?.let { prefs.ownRefreshToken = it }
+        grant.email?.let { account = it }
+        return AuthStep.Granted(grant.email, grant.email?.let { DriveUser(grant.name.orEmpty(), it, grant.picture) })
     }
 
     fun fromConsent(data: Intent?, add: Access?): AuthStep = try {
@@ -112,12 +172,31 @@ class DriveAuth(private val context: Context) {
     /** Drops a token that Google rejected and fetches a new one. Never call on the main thread. */
     @Synchronized
     fun refresh(stale: String?): String? {
+        val own = own
         if (stale != null && stale == token) {
-            runCatching { GoogleAuthUtil.clearToken(context, stale) }
+            if (own == null) runCatching { GoogleAuthUtil.clearToken(context, stale) }
             token = null
         }
         token?.takeIf { System.currentTimeMillis() - tokenTime < TOKEN_AGE_MS }?.let { return it }
         if (needsConsent || (!drive && !storage)) return null
+        if (own != null) {
+            val refreshToken = prefs.ownRefreshToken ?: run {
+                needsConsent = true
+                return null
+            }
+            // A network failure keeps the refresh token for next time; a rejected one needs a new sign-in.
+            val fresh = try {
+                ownAuth.refresh(own, refreshToken)
+            } catch (_: OwnSignInExpired) {
+                needsConsent = true
+                null
+            }
+            if (fresh != null) {
+                token = fresh
+                tokenTime = System.currentTimeMillis()
+            }
+            return fresh
+        }
         val result = runCatching { Tasks.await(client.authorize(request(null)), 30, TimeUnit.SECONDS) }.getOrNull() ?: return null
         if (result.hasResolution()) {
             needsConsent = true
@@ -128,10 +207,11 @@ class DriveAuth(private val context: Context) {
         return token
     }
 
-    /** Forgets the token on this phone; the caller revokes the grant with Google. */
+    /** Forgets the token on this phone; the caller revokes the grant with Google (an own client's refresh token revokes it all). */
     fun signOut(): String? {
-        val old = token
-        old?.let { runCatching { GoogleAuthUtil.clearToken(context, it) } }
+        val old = if (own != null) prefs.ownRefreshToken ?: token else token
+        if (own == null) old?.let { runCatching { GoogleAuthUtil.clearToken(context, it) } }
+        prefs.ownRefreshToken = null
         token = null
         account = null
         drive = false

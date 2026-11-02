@@ -4,7 +4,11 @@ import com.justdataplease.justviewer.data.DriveUser
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.data.LibraryIndex
 import com.justdataplease.justviewer.data.Media
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import java.io.IOException
 import java.io.OutputStream
+import kotlin.random.Random
 
 /** Where the folder picker is looking. */
 sealed interface FolderLocation {
@@ -27,7 +31,9 @@ data class FolderPreview(val items: List<Media>, val hasMore: Boolean)
 interface MediaSource {
     suspend fun folders(location: FolderLocation): List<FolderRef>
     suspend fun preview(folder: FolderRef, limit: Int = 12): FolderPreview
-    suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (found: Int) -> Unit): LibraryIndex
+
+    /** Reads every photo and video under [root]. [onProgress] gets the library found so far, undated, after each page. */
+    suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (soFar: LibraryIndex) -> Unit): LibraryIndex
 
     /** The source's own full-text search, limited to photos and videos; returns file ids. */
     suspend fun contentSearch(text: String, root: FolderRef): Set<String>
@@ -45,7 +51,33 @@ interface DriveSource : MediaSource {
     suspend fun myDrive(): FolderRef
 }
 
-class DriveException(val code: Int, message: String) : java.io.IOException(message)
+/** [busy]: Google is overloaded or rate-limiting, so the same request may work in a moment. */
+class DriveException(val code: Int, message: String, val busy: Boolean = code == 429 || code >= 500) : IOException(message)
+
+/** A read that went through, but Google failed on [folders] of the folders every time; the rest came with the progress. */
+class PartlyRead(val folders: Int, cause: DriveException) : IOException(
+    "Google Drive couldn't read ${if (folders == 1) "1 folder" else "$folders folders"} (error ${cause.code}). Retry later.", cause,
+)
+
+/**
+ * Runs [call] up to [tries] times while Google is busy or the network drops or times out, waiting about 1, 2, 4…
+ * seconds in between, so a long folder read doesn't end over one slow answer.
+ */
+suspend fun <T> retrying(tries: Int, firstWait: Long = 1_000, call: suspend () -> T): T {
+    var wait = firstWait
+    repeat(tries - 1) {
+        try {
+            return call()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            if (e is DriveException && !e.busy) throw e
+        }
+        delay(wait + Random.nextLong(wait / 2 + 1))
+        wait *= 2
+    }
+    return call()
+}
 
 /** A message for people, not Java's: network failures read as such, the rest keep their own words or [fallback]. */
 fun Throwable.readable(fallback: String): String = when (this) {
