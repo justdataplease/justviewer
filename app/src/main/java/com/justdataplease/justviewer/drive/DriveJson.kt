@@ -73,10 +73,16 @@ object DriveJson {
                 "JustPhotoViewer doesn't have permission to read this Drive folder."
             code == 404 -> "This folder is no longer available in Google Drive."
             code == 429 || reason.contains("rateLimitExceeded", ignoreCase = true) -> "Google Drive is busy. Try again in a minute."
+            // Drive's own failures say only "Internal Error" or "Backend Error".
+            code >= 500 -> "Google Drive had a problem on its side (error $code). Try again in a few minutes."
             message.isNotEmpty() -> message
             else -> "Google Drive returned error $code."
         }
     }
+
+    /** Google is busy rather than refusing: 429 and 5xx, and Drive's rate limits, which come as 403. */
+    fun busy(code: Int, body: String?): Boolean =
+        code == 429 || code >= 500 || (code == 403 && body?.contains("rateLimitExceeded", ignoreCase = true) == true)
 
     private fun JSONObject.text(key: String): String? = if (has(key) && !isNull(key)) optString(key).ifEmpty { null } else null
     private fun JSONObject.number(key: String): Double? = if (has(key)) optDouble(key).takeUnless { it.isNaN() } else null

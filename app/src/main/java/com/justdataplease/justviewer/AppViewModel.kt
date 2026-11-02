@@ -29,9 +29,15 @@ import com.justdataplease.justviewer.data.LibraryIndex
 import com.justdataplease.justviewer.data.Media
 import com.justdataplease.justviewer.data.Memory
 import com.justdataplease.justviewer.demo.DemoDrive
+import com.justdataplease.justviewer.data.OwnClient
 import com.justdataplease.justviewer.drive.Access
 import com.justdataplease.justviewer.drive.AuthStep
+import com.justdataplease.justviewer.drive.DriveException
+import com.justdataplease.justviewer.drive.DriveLinks
 import com.justdataplease.justviewer.drive.DriveSource
+import com.justdataplease.justviewer.drive.OwnClientAuth
+import com.justdataplease.justviewer.drive.PartlyRead
+import com.justdataplease.justviewer.gcs.Gcs
 import com.justdataplease.justviewer.drive.FolderLocation
 import com.justdataplease.justviewer.drive.MediaSource
 import com.justdataplease.justviewer.gcs.GcsApi
@@ -47,12 +53,17 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.text.NumberFormat
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -78,6 +89,10 @@ sealed interface Route {
     data object Settings : Route
     /** The one-time Remove ads purchase. */
     data object RemoveAds : Route
+    /** A shared Drive folder link or public bucket, opened without signing in. */
+    data object SharedLink : Route
+    /** Signing in through the person's own Google Cloud project. */
+    data object OwnProject : Route
     data class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false) : Route
 }
 
@@ -95,6 +110,17 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = services.prefs
 
     var demo by mutableStateOf(prefs.demo)
+        private set
+
+    /** Showing a shared link without any Google sign-in. */
+    var linkMode by mutableStateOf(prefs.linkMode)
+        private set
+    var linkError by mutableStateOf<String?>(null)
+    var openingLink by mutableStateOf(false)
+        private set
+
+    /** The person's own Google Cloud client, when sign-in goes through their project. */
+    var ownClient by mutableStateOf(prefs.ownClient)
         private set
     val drive: DriveSource get() = if (demo) services.demo else services.driveApi
     val gcs: GcsApi get() = services.gcs
@@ -157,6 +183,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var scanError by mutableStateOf<String?>(null)
         private set
+
+    /** The folder is being read for the first time: the library on screen grows as photos are found. */
+    var reading by mutableStateOf(false)
+        private set
     var includeSubfolders by mutableStateOf(prefs.includeSubfolders)
         private set
     var readPhotoDetails by mutableStateOf(prefs.readPhotoDetails)
@@ -217,6 +247,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 routes += Route.Home
                 loadLibrary(folder ?: DemoDrive.LIBRARY.also { folder = it }, force = false)
             }
+            linkMode && folder != null -> {
+                routes += Route.Home
+                loadLibrary(folder!!, force = false)
+            }
             prefs.account == null -> routes += Route.Welcome
             else -> {
                 routes += Route.Home
@@ -255,7 +289,115 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         connecting = true
         authError = null
         pendingAccess = access
-        viewModelScope.launch { onAuth(services.auth.authorize(add = access)) }
+        authJob?.cancel()
+        authStarted = System.currentTimeMillis()
+        authJob = viewModelScope.launch { onAuth(services.auth.authorize(add = access)) }
+    }
+
+    private var authJob: Job? = null
+    private var authStarted = 0L
+
+    /**
+     * Back in the app: an own-project sign-in that the browser didn't finish is given up, so the button works again.
+     * Google's answer reaches the app while the browser is still open, so a finished sign-in is already done by now.
+     */
+    fun onResumed() {
+        val job = authJob ?: return
+        if (ownClient == null || !job.isActive || System.currentTimeMillis() - authStarted < 2_000) return
+        viewModelScope.launch {
+            delay(5_000)
+            if (authJob === job && job.isActive) {
+                job.cancel()
+                connecting = false
+                pendingAccess = null
+                authError = "Sign-in didn't finish in the browser. Try again."
+            }
+        }
+    }
+
+    // ---- Shared links and the own Google Cloud project
+
+    /** Opens a Drive folder shared with "Anyone with the link", or a public bucket, without signing in. */
+    fun openLink(input: String) {
+        linkError = null
+        val driveId = DriveLinks.folderId(input)
+        val bucket = if (driveId == null) Gcs.parse(input) else null
+        if (driveId == null && bucket == null) {
+            linkError = "Paste a Google Drive folder link or a gs:// path."
+            return
+        }
+        openingLink = true
+        viewModelScope.launch {
+            try {
+                val ref = if (driveId != null) {
+                    if (BuildConfig.DRIVE_API_KEY.isEmpty() && !driveAllowed) throw IOException("This copy of JustPhotoViewer can't open shared Drive links.")
+                    services.driveApi.folderRef(driveId)
+                } else {
+                    bucket!!.ref().also { services.gcs.folders(FolderLocation.Children(it)) }
+                }
+                if (demo) {
+                    demo = false
+                    prefs.demo = false
+                }
+                if (prefs.account == null) {
+                    linkMode = true
+                    prefs.linkMode = true
+                    user = DriveUser("Shared link", "No Google sign-in", null)
+                    prefs.user = user
+                }
+                openFolder(ref)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DriveException) {
+                linkError = if (driveId != null && (e.code == 403 || e.code == 404)) "This folder isn't shared with \"Anyone with the link\", or the link is wrong."
+                else e.readable("Couldn't open this link.")
+            } catch (e: Exception) {
+                linkError = e.readable("Couldn't open this link.")
+            } finally {
+                openingLink = false
+            }
+        }
+    }
+
+    /** Another folder: the picker, or the link screen when there is no Google sign-in. */
+    fun chooseFolder(cloudStorage: Boolean = folder?.isGcs == true) {
+        push(if (linkMode) Route.SharedLink else Route.Picker(firstRun = false, cloudStorage = cloudStorage))
+    }
+
+    /** Signs in through the person's own Google Cloud project from now on; returns what's wrong with the input. */
+    fun useOwnClient(id: String, secret: String): String? {
+        val client = OwnClient(id.trim(), secret.trim())
+        if (!OwnClientAuth.looksLikeClientId(client.id)) return "That isn't a client ID. It ends in .apps.googleusercontent.com."
+        if (client.secret.isEmpty()) return "Paste the client secret too."
+        switchClient(client)
+        return null
+    }
+
+    /** Back to signing in through JustPhotoViewer's own project. */
+    fun stopOwnClient() = switchClient(null)
+
+    /** Gives back the current access, then signs in again with [client] for what was allowed before. */
+    private fun switchClient(client: OwnClient?) {
+        val access = if (!driveAllowed && storageAllowed) Access.Storage else Access.Drive
+        val signedIn = prefs.account != null
+        val old = services.auth.signOut()
+        viewModelScope.launch { revoke(old) }
+        prefs.ownClient = client
+        services.auth.own = client
+        ownClient = client
+        rememberAccess()
+        if (client != null || signedIn) connect(access)
+    }
+
+    private suspend fun revoke(token: String?) {
+        if (token == null || demo) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder().url("https://oauth2.googleapis.com/revoke")
+                    .post(FormBody.Builder().add("token", token).build()).build()
+                services.http.newCall(request).await().close()
+            }
+        }
     }
 
     fun reconnect() {
@@ -325,8 +467,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     prefs.account = it
                     services.auth.account = it
                 }
+                if (linkMode) {
+                    linkMode = false
+                    prefs.linkMode = false
+                }
                 when {
-                    route is Route.Welcome -> {
+                    // The first sign-in, from Welcome or a screen opened from it (the own-project setup).
+                    routes.first() is Route.Welcome -> {
                         routes.clear()
                         routes += Route.Home
                         folder?.let { loadLibrary(it, force = true) }
@@ -347,7 +494,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 reconnectIntent = step.intent
                 needsReconnect = true
             }
-            is AuthStep.Failed -> Unit // Usually offline; the cached library still shows.
+            // Usually offline, and the cached library still shows; an own project's sign-in may have run out.
+            is AuthStep.Failed -> if (services.auth.needsConsent) needsReconnect = true
         }
     }
 
@@ -356,13 +504,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val wasDemo = demo
         viewModelScope.launch {
             val token = services.auth.signOut()
-            if (token != null && !wasDemo) withContext(Dispatchers.IO) {
-                runCatching {
-                    val request = Request.Builder().url("https://oauth2.googleapis.com/revoke")
-                        .post(FormBody.Builder().add("token", token).build()).build()
-                    services.http.newCall(request).await().close()
-                }
-            }
+            if (!wasDemo) revoke(token)
             withContext(Dispatchers.IO) {
                 services.indexStore.clear()
                 app.imageLoader.diskCache?.clear()
@@ -372,6 +514,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             prefs.clearAccount()
             rememberAccess()
             demo = false
+            linkMode = false
             user = null
             needsReconnect = false
             resetLibrary()
@@ -421,28 +564,74 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Reads the folder in the background; every screen stays usable meanwhile. A folder read for the first time shows
+     * its photos as they're found; a library already read stays as it is until the new read is done.
+     */
     fun refresh() {
         val ref = folder ?: return
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
+            val job = coroutineContext.job
             scanning = true
             scanError = null
             scanFound = 0
             detailsJob?.cancel()
+            val shown = index?.takeIf { it.root.id == ref.id && it.includeSubfolders == includeSubfolders }
+            val firstRead = shown?.complete != true
+            // A part read earlier stays on screen until this read has found more.
+            val floor = shown?.items?.size ?: 0
+            reading = firstRead
+            val soFar = MutableStateFlow<LibraryIndex?>(null)
+            val publisher = if (firstRead) launch {
+                soFar.filterNotNull().filter { it.items.size > floor }.collect {
+                    if (folder?.id == ref.id) applyIndex(it)
+                    // The grid rebuilds with each update, so a big library updates less often.
+                    delay(PUBLISH_MS + it.items.size / 20)
+                }
+            } else null
             try {
-                val scanned = withContext(Dispatchers.IO) { sourceOf(ref).scan(ref, includeSubfolders) { scanFound = it } }
+                val scanned = withContext(Dispatchers.IO) {
+                    sourceOf(ref).scan(ref, includeSubfolders) {
+                        scanFound = it.items.size
+                        if (firstRead) soFar.value = it
+                    }
+                }
+                publisher?.cancel()
                 if (folder?.id == ref.id) {
                     val fresh = keepReadDetails(scanned)
                     applyIndex(fresh)
                     withContext(Dispatchers.IO) { services.indexStore.save(fresh) }
                 }
             } catch (e: CancellationException) {
+                // Another folder or setting: the part found waits in the cache for the folder's next open. Not after
+                // signing out, which empties the recent list.
+                val part = soFar.value?.takeIf { it.items.size > floor && recentFolders.any { r -> r.id == ref.id } }
+                if (part != null) withContext(NonCancellable + Dispatchers.IO) { services.indexStore.save(part) }
                 throw e
             } catch (e: Exception) {
-                scanError = e.readable("Couldn't read the folder.")
+                publisher?.cancel()
+                // Photos found before the failure stay on screen and in the cache; the next read starts from them.
+                val part = soFar.value?.takeIf { it.items.size > floor && folder?.id == ref.id }
+                if (part != null) {
+                    applyIndex(part)
+                    withContext(Dispatchers.IO) { services.indexStore.save(part) }
+                }
+                val reason = e.readable("Couldn't read the folder.")
+                val kept = index?.takeIf { firstRead && it.root.id == ref.id && !it.complete }?.items?.size ?: 0
+                val count = NumberFormat.getIntegerInstance().format(kept)
+                scanError = when {
+                    kept == 0 -> reason
+                    e is PartlyRead -> "Read $count photos and videos. $reason"
+                    else -> "Stopped after $count photos and videos. $reason"
+                }
                 if (services.auth.needsConsent) needsReconnect = true
             } finally {
-                scanning = false
+                // A read cancelled for a new one leaves the flags to it.
+                if (scanJob === job) {
+                    scanning = false
+                    reading = false
+                }
             }
             startDetails()
         }
@@ -639,7 +828,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             val local = withContext(Dispatchers.Default) { Library.search(corpus, text, favorites) }
             searchResults = local
             val words = text.trim()
-            if (demo || root == null || words.length < 3) return@launch
+            // Drive's full-text search needs a sign-in; a shared link only has the local search.
+            if (demo || linkMode || root == null || words.length < 3) return@launch
             searchingDrive = true
             try {
                 delay(400)
@@ -787,5 +977,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val STALE_MS = 60 * 60 * 1000L
+        const val PUBLISH_MS = 1_500L
     }
 }

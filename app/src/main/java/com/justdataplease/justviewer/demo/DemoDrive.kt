@@ -54,18 +54,18 @@ class DemoDrive : DriveSource {
         return FolderPreview(direct.take(limit), direct.size > limit)
     }
 
-    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (found: Int) -> Unit): LibraryIndex {
+    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (soFar: LibraryIndex) -> Unit): LibraryIndex {
         val inside = HashSet<String>().apply { add(root.id) }
         if (includeSubfolders) {
             var grew = true
             while (grew) grew = folders.values.filter { it.parentId in inside }.any { inside.add(it.id) }
         }
         val found = items.filter { it.folderId in inside }
+        val scanned = folders.filterKeys { it in inside && it != root.id } + (root.id to DriveFolder(root.id, root.name, null))
         for (step in 1..4) {
             delay(150)
-            onProgress(found.size * step / 4)
+            onProgress(LibraryIndex(root, includeSubfolders, found.take(found.size * step / 4), scanned, 0))
         }
-        val scanned = folders.filterKeys { it in inside && it != root.id } + (root.id to DriveFolder(root.id, root.name, null))
         return LibraryIndex(root, includeSubfolders, found, scanned, System.currentTimeMillis())
     }
 

@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.5.2 (versionCode 8), 2 November 2026
+
+Big Drive folders no longer end with "Internal Error":
+
+- **Smaller requests when Drive fails:** Drive answers some big requests (25 folders at once, pages of 1,000 files)
+  with "Internal Error", or not in time, however often they're asked. Such a request is now asked twice, then split
+  into a quarter of the folders and a quarter of the page (down to one folder in pages of 100), and the rest of the
+  read stays that small.
+- **One bad folder doesn't stop the read:** a folder Drive still fails on alone is left out, the rest is read, and the
+  banner says "Read N photos and videos. Google Drive couldn't read 1 folder (error 500). Retry later." with Retry.
+- Drive's 500 errors read "Google Drive had a problem on its side (error 500)…" instead of "Internal Error".
+- 40 unit tests (3 new for the smaller requests and the folder left out).
+
+## 0.5.1 (versionCode 7), 2 November 2026
+
+Opening a folder no longer blocks the app or ends on one slow answer:
+
+- **Reads in the background:** a new folder shows a progress bar with "N photos and videos found so far" under the top
+  bar, and its photos and albums fill in as they're found (every 1.5 s, less often for big libraries). Tabs, Settings
+  and the folder menu work meanwhile; until the first photo, the screen offers "Choose another folder".
+- **Retries instead of failing:** each page Google is slow or busy with (timeouts, dropped connections, 429, 5xx,
+  Drive's 403 rate limits) is asked again after about 1, 2, 4, 8 and 16 s, so a read rides out half a minute of
+  trouble; screens like the folder picker try three times.
+- **Keeps what it found:** a read that still fails keeps its photos on screen with "Stopped after N photos and videos"
+  and Retry, and caches them. Leaving a half-read folder for another, or closing the app, caches the part read too;
+  the folder opens with it next time and reads on. Settings says "Only part of the folder was read" for such a library.
+- **Faster Drive reads:** each level of subfolders is read four requests at a time instead of one.
+- The shared-link screen hides the keyboard when it opens the folder.
+- Connecting again right after Disconnect no longer fails with "access has expired": a Connect tap drops the token
+  Google Play services cached before the Disconnect and asks Google again, so the consent screen shows.
+- 37 unit tests (5 new for retries and the parallel Drive read).
+
+## 0.5.0 (versionCode 6), 31 October 2026
+
+Two ways in that give JustPhotoViewer's Google Cloud project no access:
+
+- **Open a shared link, no sign-in:** paste a Google Drive folder link shared with "Anyone with the link", or a public
+  `gs://` path. The app opens it without a Google account. Drive requests carry the app's API key, which Google only
+  accepts for the Drive API and this app's signing certificates; the key lives in the git-ignored `local.properties`
+  (`drive.apiKey`). A short guide on the screen says how to share a folder or make a bucket public, with links.
+  Settings shows "Shared link · No Google sign-in" with Sign in and Leave link, and "Change folder" goes back to the link screen.
+- **Your own Google Cloud project:** five steps with direct links to the Cloud Console (project, Drive API, Google Auth
+  Platform, Publish app, Desktop app client), then paste the client ID and secret. Sign-in runs Google's installed-app
+  OAuth flow in the browser (PKCE, a one-time server on 127.0.0.1), so Google gives access to the person's own project.
+  Tokens refresh with the stored refresh token; Disconnect revokes it, and the client stays for the next sign-in.
+- The welcome screen groups both under "Rather not give JustPhotoViewer access?"; Settings › Google access has both rows.
+- 32 unit tests (3 new for folder links and client IDs).
+
 ## 0.4.0 (versionCode 5), 31 October 2026
 
 First Google Play build (internal testing).

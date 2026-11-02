@@ -22,15 +22,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.Tune
@@ -39,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -111,14 +116,16 @@ fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, on
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!vm.demo) OutlinedButton(
+                    if (vm.linkMode) OutlinedButton(onClick = { vm.connect(Access.Drive) }, enabled = !vm.connecting, shape = ControlShape) {
+                        Text("Sign in")
+                    } else if (!vm.demo) OutlinedButton(
                         onClick = {
                             chooser.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null))
                         },
                         shape = ControlShape,
                     ) { Text("Switch account") }
                     OutlinedButton(onClick = { confirmDisconnect = true }, shape = ControlShape) {
-                        Text(if (vm.demo) "Leave sample library" else "Disconnect")
+                        Text(if (vm.demo) "Leave sample library" else if (vm.linkMode) "Leave link" else "Disconnect")
                     }
                 }
             }
@@ -131,21 +138,29 @@ fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, on
                     if (folder?.isGcs == true) folder.id.removePrefix("gs://").trimEnd('/') else folder?.name ?: "No folder",
                     if (folder?.isGcs == true) "The Cloud Storage folder this gallery shows" else "The Drive folder this gallery shows",
                     "Change",
-                ) { vm.push(Route.Picker(firstRun = false, cloudStorage = folder?.isGcs == true)) }
+                ) { vm.chooseFolder() }
                 SwitchRow(
                     Icons.Outlined.GridView, "Include subfolders",
                     "Show photos from every folder inside it; subfolders also become albums",
                     vm.includeSubfolders, vm::changeIncludeSubfolders,
                 )
-                val scanned = vm.index?.scannedAt
+                val scanned = vm.index?.takeIf { it.complete }?.scannedAt
                 SettingRow(
                     Icons.Outlined.Photo,
-                    if (vm.scanning) "Checking for new photos…" else "Check for new photos",
+                    when {
+                        vm.reading -> "Reading the folder…"
+                        vm.scanning -> "Checking for new photos…"
+                        else -> "Check for new photos"
+                    },
                     scanned?.let {
                         // Under a minute, Android says "0 minutes ago".
                         if (System.currentTimeMillis() - it < DateUtils.MINUTE_IN_MILLIS) "Last checked just now"
                         else "Last checked " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-                    } ?: "Not read yet",
+                    } ?: when {
+                        vm.reading -> "${java.text.NumberFormat.getIntegerInstance().format(vm.scanFound)} found so far"
+                        vm.index != null -> "Only part of the folder was read"
+                        else -> "Not read yet"
+                    },
                     if (vm.scanning) null else "Check",
                 ) { vm.refresh() }
                 if (vm.storageAllowed || folder?.isGcs == true) SwitchRow(
@@ -173,6 +188,16 @@ fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, on
                         },
                         if (vm.storageAllowed && vm.projectsAllowed) "" else "Allow",
                     ) { vm.connect(Access.Storage) }
+                    SettingRow(
+                        Icons.Outlined.Key, "Your own Google Cloud project",
+                        if (vm.ownClient != null) "Signing in through your project, not JustPhotoViewer's" else "Sign in without giving JustPhotoViewer's project access",
+                        if (vm.ownClient != null) "Change" else "Set up",
+                    ) { vm.push(Route.OwnProject) }
+                    SettingRow(
+                        Icons.Outlined.Link, "Shared link",
+                        "Open a shared Drive folder or a public bucket, no sign-in",
+                        "Open",
+                    ) { vm.push(Route.SharedLink) }
                 }
             }
 
@@ -237,14 +262,17 @@ fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, on
 
     if (confirmDisconnect) AlertDialog(
         onDismissRequest = { confirmDisconnect = false },
-        title = { Text(if (vm.demo) "Leave the sample library?" else "Disconnect your Google account?") },
+        title = { Text(if (vm.demo) "Leave the sample library?" else if (vm.linkMode) "Leave this shared link?" else "Disconnect your Google account?") },
         text = {
             Text(
-                if (vm.demo) "You can connect your Google Drive afterwards."
-                else "JustPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes.",
+                when {
+                    vm.demo -> "You can connect your Google Drive afterwards."
+                    vm.linkMode -> "JustPhotoViewer forgets the link and removes its cached library, thumbnails, favorites and archive from this phone."
+                    else -> "JustPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes."
+                },
             )
         },
-        confirmButton = { TextButton(onClick = { confirmDisconnect = false; vm.disconnect() }) { Text(if (vm.demo) "Leave" else "Disconnect") } },
+        confirmButton = { TextButton(onClick = { confirmDisconnect = false; vm.disconnect() }) { Text(if (vm.demo || vm.linkMode) "Leave" else "Disconnect") } },
         dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
     )
     if (licenses) LicensesDialog { licenses = false }
@@ -287,7 +315,7 @@ private fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun Panel(content: @Composable () -> Unit) {
+internal fun Panel(content: @Composable () -> Unit) {
     Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) { content() }
     }
@@ -371,11 +399,45 @@ fun WelcomeScreen(vm: AppViewModel) {
                 Spacer(Modifier.height(14.dp))
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
             }
+            if (vm.ownClient != null) {
+                Spacer(Modifier.height(10.dp))
+                Text("Signs in through your own Google Cloud project.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(28.dp))
+            Text(
+                "Rather not give JustPhotoViewer access?",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp),
+            )
+            Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    OptionRow(Icons.Outlined.Link, "Open a shared link", "Drive folder or public bucket, no sign-in") { vm.push(Route.SharedLink) }
+                    HorizontalDivider(Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    OptionRow(Icons.Outlined.Key, "Use your own Google Cloud project", "Access goes to your project, not ours") { vm.push(Route.OwnProject) }
+                }
+            }
             if (BuildConfig.DEBUG) {
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = vm::startDemo) { Text("Try with sample photos", color = ColorSchemeAccent) }
             }
         }
+    }
+}
+
+/** One of the welcome screen's ways in without JustPhotoViewer's Google access. */
+@Composable
+private fun OptionRow(icon: ImageVector, title: String, body: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(36.dp)) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

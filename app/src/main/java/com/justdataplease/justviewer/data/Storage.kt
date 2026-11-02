@@ -21,6 +21,21 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("demo", false)
         set(value) = sp.edit().putBoolean("demo", value).apply()
 
+    /** A shared Drive link or public bucket opened without signing in. */
+    var linkMode: Boolean
+        get() = sp.getBoolean("link_mode", false)
+        set(value) = sp.edit().putBoolean("link_mode", value).apply()
+
+    /** The person's own Google Cloud OAuth client (a Desktop app client), when they set one up. */
+    var ownClient: OwnClient?
+        get() = sp.getString("own_client_id", null)?.let { OwnClient(it, sp.getString("own_client_secret", "").orEmpty()) }
+        set(value) = sp.edit().putString("own_client_id", value?.id).putString("own_client_secret", value?.secret).apply()
+
+    /** The refresh token Google gave the own client; access tokens are only kept in memory. */
+    var ownRefreshToken: String?
+        get() = sp.getString("own_refresh", null)
+        set(value) = sp.edit().putString("own_refresh", value).apply()
+
     /** Google permissions given so far. 0.1.0 only had Drive, so an existing account means Drive. */
     var driveAllowed: Boolean
         get() = sp.getBoolean("drive", account != null)
@@ -80,18 +95,23 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("ads_removed", false)
         set(value) = sp.edit().putBoolean("ads_removed", value).apply()
 
-    /** Forgets the account and its library; the grid size and the Play purchase stay. */
+    /** Forgets the account and its library; the grid size, the Play purchase and the own Google Cloud client stay. */
     fun clearAccount() {
         val keep = gridLevel
         val paid = adsRemoved
+        val client = ownClient
         sp.edit().clear().apply()
         gridLevel = keep
         adsRemoved = paid
+        ownClient = client
     }
 
     private fun encodeFolder(f: FolderRef) = JSONObject().put("id", f.id).put("name", f.name).putOpt("drive", f.driveId)
     private fun decodeFolder(o: JSONObject) = FolderRef(o.getString("id"), o.getString("name"), o.optString("drive").ifEmpty { null })
 }
+
+/** A Desktop app OAuth client from the person's own Google Cloud project. */
+data class OwnClient(val id: String, val secret: String)
 
 /** One cached index per library folder, written atomically. */
 class IndexStore(context: Context) {

@@ -189,7 +189,7 @@ private fun HomeTopBar(vm: AppViewModel) {
                         DropdownMenuItem(
                             text = { Text("Choose another folder…") },
                             leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) },
-                            onClick = { menu = false; vm.push(Route.Picker(firstRun = false, cloudStorage = folder?.isGcs == true)) },
+                            onClick = { menu = false; vm.chooseFolder() },
                         )
                     }
                 }
@@ -217,7 +217,7 @@ fun Avatar(vm: AppViewModel, size: androidx.compose.ui.unit.Dp = 32.dp) {
 private fun librarySummary(vm: AppViewModel): String {
     val nf = NumberFormat.getIntegerInstance()
     return when {
-        vm.scanning && vm.index == null -> "Reading the folder… ${nf.format(vm.scanFound)} found"
+        vm.reading -> "Reading the folder…"
         vm.scanning -> "Checking for new photos…"
         vm.index == null -> if (vm.folder?.isGcs == true) "Cloud Storage" else "Google Drive"
         else -> {
@@ -242,20 +242,32 @@ private fun StatusBanner(vm: AppViewModel) {
             vm.scanError.orEmpty(), "Retry", vm::refresh,
             MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer,
         )
+        vm.reading -> ProgressLine(
+            null,
+            if (vm.scanFound > 0) "${NumberFormat.getIntegerInstance().format(vm.scanFound)} photos and videos found so far"
+            else if (vm.includeSubfolders) "Looking through the folder and its subfolders" else "Looking through the folder",
+        )
         vm.scanning && vm.index != null -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = ColorSchemeAccent)
-        vm.detailsTotal > 0 -> Column(Modifier.fillMaxWidth()) {
-            LinearProgressIndicator(
-                progress = { vm.detailsDone.toFloat() / vm.detailsTotal },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = ColorSchemeAccent,
-            )
-            Text(
-                "Reading photo dates and details · ${vm.detailsDone} of ${vm.detailsTotal}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-        }
+        vm.detailsTotal > 0 -> ProgressLine(
+            { vm.detailsDone.toFloat() / vm.detailsTotal },
+            "Reading photo dates and details · ${vm.detailsDone} of ${vm.detailsTotal}",
+        )
+    }
+}
+
+/** A thin bar with a line of text under it; without [progress] the bar runs without an end. */
+@Composable
+private fun ProgressLine(progress: (() -> Float)?, text: String) {
+    Column(Modifier.fillMaxWidth()) {
+        val bar = Modifier.fillMaxWidth().height(2.dp)
+        if (progress == null) LinearProgressIndicator(bar, color = ColorSchemeAccent)
+        else LinearProgressIndicator(progress = progress, modifier = bar, color = ColorSchemeAccent)
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -278,13 +290,18 @@ private fun PhotosTab(vm: AppViewModel, selection: Set<String>, ad: NativeAd?, o
     when {
         index == null && vm.scanError != null -> EmptyState(
             Icons.Outlined.CloudOff, "Couldn't open this folder", vm.scanError.orEmpty(),
-            "Try again" to vm::refresh, "Choose another folder" to { vm.push(Route.Picker(firstRun = false)) },
+            "Try again" to vm::refresh, "Choose another folder" to { vm.chooseFolder(cloudStorage = false) },
+        )
+        // The bar above shows the read going on; photos fill the grid as they're found.
+        vm.reading && items.isEmpty() -> EmptyState(
+            Icons.Outlined.PhotoLibrary, "Reading “${vm.folder?.name.orEmpty()}”", "Photos appear here as they're found.",
+            null, "Choose another folder" to { vm.chooseFolder() },
         )
         index == null -> LoadingState("Reading “${vm.folder?.name.orEmpty()}”", if (vm.scanFound > 0) "${NumberFormat.getIntegerInstance().format(vm.scanFound)} photos and videos so far" else "Looking through the folder and its subfolders")
         items.isEmpty() -> EmptyState(
             Icons.Outlined.PhotoLibrary, "No photos or videos here",
             if (vm.includeSubfolders) "“${index.root.name}” and its subfolders hold no photos or videos." else "“${index.root.name}” holds no photos or videos. Subfolders are switched off in Settings.",
-            "Choose another folder" to { vm.push(Route.Picker(firstRun = false)) }, null,
+            "Choose another folder" to { vm.chooseFolder(cloudStorage = false) }, null,
         )
         else -> PullToRefreshBox(isRefreshing = pulled && vm.scanning, onRefresh = { pulled = true; vm.refresh() }, modifier = Modifier.fillMaxSize()) {
             PhotoGrid(
@@ -313,7 +330,11 @@ private fun PhotosTab(vm: AppViewModel, selection: Set<String>, ad: NativeAd?, o
 private fun AlbumsTab(vm: AppViewModel, ad: NativeAd?, onRemoveAds: () -> Unit) {
     val context = LocalContext.current
     if (vm.index == null) {
-        LoadingState("Reading your folders", "Albums appear once the folder has been read")
+        EmptyState(
+            Icons.Outlined.PhotoAlbum, "No albums yet",
+            if (vm.reading) "Albums appear as the folder is read." else vm.scanError ?: "Albums appear once the folder has been read.",
+            null, null,
+        )
         return
     }
     val smart = listOf(
@@ -583,7 +604,7 @@ fun EmptyState(icon: ImageVector, title: String, body: String, primary: Pair<Str
             Button(onClick = it.second, shape = ControlShape) { Text(it.first) }
         }
         secondary?.let {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (primary == null) 20.dp else 8.dp))
             OutlinedButton(onClick = it.second, shape = ControlShape) { Text(it.first) }
         }
     }

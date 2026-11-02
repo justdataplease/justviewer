@@ -9,6 +9,7 @@ import com.justdataplease.justviewer.drive.FolderLocation
 import com.justdataplease.justviewer.drive.FolderPreview
 import com.justdataplease.justviewer.drive.MediaSource
 import com.justdataplease.justviewer.drive.await
+import com.justdataplease.justviewer.drive.retrying
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -88,20 +89,20 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
         return FolderPreview(sorted.take(limit), more || sorted.size > limit)
     }
 
-    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (found: Int) -> Unit): LibraryIndex {
+    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (soFar: LibraryIndex) -> Unit): LibraryIndex {
         val p = Gcs.path(root)
         val folders = LinkedHashMap<String, DriveFolder>()
         folders[root.id] = DriveFolder(root.id, root.name, null)
         val items = ArrayList<Media>()
         // Without a delimiter one listing returns every object under the prefix, subfolders included.
-        list(p.bucket, p.prefix, delimiter = !includeSubfolders, fields = OBJECT_FIELDS) { page ->
+        list(p.bucket, p.prefix, delimiter = !includeSubfolders, fields = OBJECT_FIELDS, tries = SCAN_TRIES) { page ->
             val objects = page.optJSONArray("items") ?: JSONArray()
             for (i in 0 until objects.length()) {
                 val media = Gcs.parseObject(objects.getJSONObject(i), p.bucket) ?: continue
                 media.folderId?.let { Gcs.addFolderChain(it, root.id, folders) }
                 items += media
             }
-            onProgress(items.size)
+            onProgress(LibraryIndex(root, includeSubfolders, ArrayList(items), LinkedHashMap(folders), 0))
         }
         return LibraryIndex(root, includeSubfolders, items, folders, System.currentTimeMillis())
     }
@@ -169,6 +170,7 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
         delimiter: Boolean,
         fields: String,
         pages: Int = Int.MAX_VALUE,
+        tries: Int = TRIES,
         onPage: (JSONObject) -> Unit,
     ) {
         var token: String? = null
@@ -181,15 +183,14 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
                 addQueryParameter("fields", fields)
                 token?.let { addQueryParameter("pageToken", it) }
             }.build()
-            val page = get(url)
+            val page = get(url, tries)
             onPage(page)
             token = page.optString("nextPageToken").ifEmpty { null }
         } while (token != null && ++count < pages)
     }
 
-    private suspend fun get(url: HttpUrl): JSONObject {
-        val response = http.newCall(Request.Builder().url(url).build()).await()
-        return response.use {
+    private suspend fun get(url: HttpUrl, tries: Int = TRIES): JSONObject = retrying(tries) {
+        http.newCall(Request.Builder().url(url).build()).await().use {
             val body = withContext(Dispatchers.IO) { it.body?.string() }
             if (!it.isSuccessful) throw DriveException(it.code, Gcs.errorMessage(it.code, body))
             JSONObject(body ?: "{}")
@@ -201,6 +202,8 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
         private val MEDIA = "https://storage.googleapis.com/download/storage/v1/b".toHttpUrl()
         private val PROJECTS = "https://cloudresourcemanager.googleapis.com/v1/projects".toHttpUrl()
         private const val OBJECT_FIELDS = "nextPageToken,items(name,contentType,size,timeCreated,updated,metadata)"
+        private const val TRIES = 3
+        private const val SCAN_TRIES = 6
         const val HEAD_BYTES = 96 * 1024
         const val MAX_FULL_BYTES = 40L * 1024 * 1024
     }
