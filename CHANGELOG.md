@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3 (versionCode 9), 12 December 2026
+
+- The app has no ads any more, and no Remove ads purchase: the timeline, the albums, the viewer and Settings show only the
+  app itself. Google's ads, consent and billing libraries are gone, and with them the advertising ID and billing permissions.
+
 ## 0.5.2 (versionCode 8), 2 November 2026
 
 Big Drive folders no longer end with "Internal Error":

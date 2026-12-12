@@ -87,8 +87,6 @@ sealed interface Route {
         val grid = LazyGridState()
     }
     data object Settings : Route
-    /** The one-time Remove ads purchase. */
-    data object RemoveAds : Route
     /** A shared Drive folder link or public bucket, opened without signing in. */
     data object SharedLink : Route
     /** Signing in through the person's own Google Cloud project. */

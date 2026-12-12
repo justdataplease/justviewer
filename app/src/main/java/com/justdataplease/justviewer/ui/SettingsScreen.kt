@@ -30,14 +30,12 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Photo
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -83,7 +81,7 @@ import kotlinx.coroutines.withContext
 private const val PRIVACY_POLICY = "https://justdataplease.com/apps/justphotoviewer/privacy.html"
 
 @Composable
-fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, onRemoveAds: () -> Unit, onAdChoices: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -223,18 +221,6 @@ fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, on
                 )
             }
 
-            SectionTitle("Ads")
-            Panel {
-                SettingRow(
-                    Icons.Outlined.FavoriteBorder, "Remove ads",
-                    if (adsRemoved) "Bought. No ads on this Google account." else "Pay once, no ads for good",
-                    if (adsRemoved) "" else "Open",
-                    onRemoveAds,
-                )
-                // Where the law gives people the right to change their ad consent later.
-                if (adChoices && !adsRemoved) SettingRow(Icons.Outlined.Tune, "Ad choices", "Change your ad consent", "Change", onAdChoices)
-            }
-
             SectionTitle("Privacy")
             Panel {
                 Row {
@@ -242,8 +228,7 @@ fun SettingsScreen(vm: AppViewModel, adsRemoved: Boolean, adChoices: Boolean, on
                     Spacer(Modifier.width(16.dp))
                     Text(
                         "JustPhotoViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
-                            "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone. " +
-                            (if (adsRemoved) "" else "Ads come from Google AdMob, which gets your device's advertising ID and approximate location, never your photos."),
+                            "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -293,7 +278,6 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
                     "OkHttp" to "Apache License 2.0 · Square, Inc.",
                     "Kotlin and kotlinx.coroutines" to "Apache License 2.0 · JetBrains s.r.o.",
                     "Google Play services Auth" to "Android Software Development Kit License · Google",
-                    "Google Mobile Ads SDK, User Messaging Platform and Play Billing Library" to "Android Software Development Kit License · Google",
                     "Albert Sans" to "SIL Open Font License 1.1 · The Albert Sans Project Authors",
                 ).forEach { (name, license) ->
                     Text(name, style = MaterialTheme.typography.titleSmall)

@@ -98,19 +98,15 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.justdataplease.justviewer.AlbumKey
 import com.justdataplease.justviewer.AppViewModel
-import com.google.android.gms.ads.nativead.NativeAd
 import com.justdataplease.justviewer.MediaImages
-import com.justdataplease.justviewer.ads.Ads
 import com.justdataplease.justviewer.Route
 import com.justdataplease.justviewer.data.Album
 import com.justdataplease.justviewer.data.Media
 import java.text.NumberFormat
 
 @Composable
-fun HomeScreen(vm: AppViewModel, ad: NativeAd?, onRemoveAds: () -> Unit) {
-    val context = LocalContext.current
+fun HomeScreen(vm: AppViewModel) {
     var selection by remember { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(Unit) { Ads.refresh(context.applicationContext) }
     val tabItems = when (vm.tab) {
         0 -> vm.timeline
         2 -> vm.searchResults
@@ -146,8 +142,8 @@ fun HomeScreen(vm: AppViewModel, ad: NativeAd?, onRemoveAds: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             StatusBanner(vm)
             when (vm.tab) {
-                0 -> PhotosTab(vm, selection, ad, onRemoveAds) { selection = it }
-                1 -> AlbumsTab(vm, ad, onRemoveAds)
+                0 -> PhotosTab(vm, selection) { selection = it }
+                1 -> AlbumsTab(vm)
                 else -> SearchTab(vm, selection) { selection = it }
             }
         }
@@ -282,7 +278,7 @@ private fun Banner(text: String, action: String, onAction: () -> Unit, container
 }
 
 @Composable
-private fun PhotosTab(vm: AppViewModel, selection: Set<String>, ad: NativeAd?, onRemoveAds: () -> Unit, onSelection: (Set<String>) -> Unit) {
+private fun PhotosTab(vm: AppViewModel, selection: Set<String>, onSelection: (Set<String>) -> Unit) {
     val index = vm.index
     val items = vm.timeline
     var pulled by remember { mutableStateOf(false) }
@@ -313,11 +309,8 @@ private fun PhotosTab(vm: AppViewModel, selection: Set<String>, ad: NativeAd?, o
                 favorites = vm.favorites,
                 onOpen = { vm.openViewer(items, it) },
                 state = vm.photosGrid,
-                top = if (vm.memories.isNotEmpty() || ad != null) ({
-                    Column {
-                        if (vm.memories.isNotEmpty()) MemoriesRow(vm.memories) { m -> vm.openViewer(m.items, 0, slideshow = true) }
-                        ad?.let { NativeAdCard(it, onRemoveAds, Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) }
-                    }
+                top = if (vm.memories.isNotEmpty()) ({
+                    MemoriesRow(vm.memories) { m -> vm.openViewer(m.items, 0, slideshow = true) }
                 }) else null,
                 revealId = vm.revealId,
                 onRevealed = { vm.revealId = null },
@@ -327,7 +320,7 @@ private fun PhotosTab(vm: AppViewModel, selection: Set<String>, ad: NativeAd?, o
 }
 
 @Composable
-private fun AlbumsTab(vm: AppViewModel, ad: NativeAd?, onRemoveAds: () -> Unit) {
+private fun AlbumsTab(vm: AppViewModel) {
     val context = LocalContext.current
     if (vm.index == null) {
         EmptyState(
@@ -369,7 +362,6 @@ private fun AlbumsTab(vm: AppViewModel, ad: NativeAd?, onRemoveAds: () -> Unit) 
                 }
             }
         }
-        if (ad != null) item(span = { GridItemSpan(maxLineSpan) }) { NativeAdCard(ad, onRemoveAds) }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
                 if (vm.albums.isEmpty()) "Subfolders with photos appear here as albums." else "Albums",

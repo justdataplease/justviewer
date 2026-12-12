@@ -38,14 +38,6 @@ Cloud Storage keeps no photo metadata or thumbnails, so JustPhotoViewer makes it
   (`goog-reserved-file-mtime`) or the upload time. The library is cached on the phone and checked against Drive again after an hour or
 on pull to refresh.
 
-## Ads and Remove ads
-
-The free version shows ads from Google AdMob, the way Just a Toolbox does (`ads/Ads.kt`): Google's consent form first where
-the law asks for one, one native card above the timeline and the albums, and a full-screen ad at most every five minutes,
-only after closing a photo or leaving an album. The one-time Play product `remove_ads` (`billing/RemoveAds.kt`) switches
-them off; ownership is re-read from Play on every start. Debug builds always use Google's test ad units; release builds read
-`admob.appId`, `admob.nativeId` and `admob.interstitialId` from `gradle.properties`.
-
 ## Google sign-in
 
 Access uses Google Play services' authorization client with `drive.readonly` and, once Cloud Storage is opened,

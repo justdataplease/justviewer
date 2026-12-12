@@ -87,22 +87,12 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("archived", emptySet()).orEmpty().toSet()
         set(value) = sp.edit().putStringSet("archived", value).apply()
 
-    /**
-     * The Remove ads purchase, as last confirmed by Google Play. Kept so a buyer
-     * never sees an ad flash up before Play answers at startup.
-     */
-    var adsRemoved: Boolean
-        get() = sp.getBoolean("ads_removed", false)
-        set(value) = sp.edit().putBoolean("ads_removed", value).apply()
-
-    /** Forgets the account and its library; the grid size, the Play purchase and the own Google Cloud client stay. */
+    /** Forgets the account and its library; the grid size and the own Google Cloud client stay. */
     fun clearAccount() {
         val keep = gridLevel
-        val paid = adsRemoved
         val client = ownClient
         sp.edit().clear().apply()
         gridLevel = keep
-        adsRemoved = paid
         ownClient = client
     }
 
