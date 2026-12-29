@@ -47,19 +47,22 @@ Open **Music folders** on the welcome screen or **Music** in the gallery. Choose
 **Cloud Storage** or **Shared link**. The device option uses Android's folder picker and needs no Google account.
 When browsing cloud folders from the gallery, **Use this folder for music** works directly from the picker.
 
-- Every folder with tracks anywhere inside is a playlist. For example, a folder with two disc folders has a combined
-  playlist plus one for each disc. **Play all** and **Shuffle** use the current folder and all its descendants.
-  Search narrows those actions to the results. Each track occurs once per pass unless repeat is enabled.
-- Tap a track or the mini player for playback controls, seeking, repeat and the queue. Playback continues with the
-  screen locked. The app remembers the queue order and periodically saves the position. Reopening after a restart
-  restores it paused. Stop clears the queue.
+- Tap a folder to see its immediate subfolders and tracks. Use **Back** to go up one level or tap a folder in the
+  path to return to it. Tap a track to play from that point in the current folder.
+- **Play all** and **Shuffle** include every track in the current folder and its subfolders. Search checks filenames
+  and saved titles, artists and albums throughout that folder. Playback from search uses only the matching tracks.
+- **Next** skips a track. **Pause** keeps your place. **Stop** ends playback and clears the queue. These controls
+  are available in both the mini player and **Now playing**. Tap the mini player for seeking, repeat, lyrics and
+  the queue. Playback continues with the screen locked. The app periodically saves your position and restores
+  the queue paused after a restart.
 - Save a picture with the same base name as a track, or use `cover.jpg`, `folder.png` or `front.webp` for an album.
   Subfolders can inherit a parent cover. The player also reads embedded album art.
 - Put UTF-8 lyrics next to a track with the same base name, such as `01 Song.mp3` and `01 Song.lrc`.
   The lyrics button supports LRC, SRT, WebVTT and plain TXT. Tap a timed line to seek.
-- Refresh checks for changed files. Local tags are read on the phone. For Drive and Cloud Storage, **Read cloud tags**
-  uses up to 256 KiB of audio per track on unmetered connections. Disable it in the music folder menu to read tags only
-  during playback. Missing details fall back to file and folder names.
+- Refresh checks for changed files. Tracks show filenames immediately. The app reads missing tags for visible tracks
+  in the background. A slow or unreadable track keeps its filename. For Drive and Cloud Storage, **Read cloud tags**
+  uses up to 256 KiB of audio per visible track on unmetered connections. Disable it in the music folder menu
+  to read cloud tags only during playback.
 - The app saves the index and tags. A 64 MiB image cache holds covers and a separate 512 MiB cache holds recently
   streamed audio and lyrics.
   Android can reclaim cache space, and an uncached part of a track still needs a connection.

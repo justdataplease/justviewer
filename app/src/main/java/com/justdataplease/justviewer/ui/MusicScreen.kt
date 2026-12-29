@@ -9,7 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +34,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.justdataplease.justviewer.AppViewModel
 import com.justdataplease.justviewer.Route
+import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.music.MusicLibrary
 import com.justdataplease.justviewer.music.MusicState
 import com.justdataplease.justviewer.music.Song
@@ -46,6 +48,7 @@ fun MusicScreen(vm: AppViewModel) {
     val root = music.root
     val library = music.library
     var folderId by remember(root?.id) { mutableStateOf(root?.id) }
+    val positions = remember(root?.id) { mutableMapOf<String, LazyListState>() }
     val folder = library?.index?.folders[folderId] ?: library?.index?.folders[root?.id]
     var choose by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
@@ -83,7 +86,7 @@ fun MusicScreen(vm: AppViewModel) {
                                 root.id.startsWith("content://") -> "On device"
                                 else -> "Google Drive"
                             }
-                            Text(if (folder?.parentId == null) source else "$source  /  ${root.name}",
+                            Text(source,
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -107,10 +110,9 @@ fun MusicScreen(vm: AppViewModel) {
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (music.scanning || music.detailsLeft > 0) {
+            if (music.scanning) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = ColorSchemeAccent)
                 Text(when {
-                    music.detailsLeft > 0 -> "Reading track details · ${music.detailsLeft} left"
                     music.found == 0 -> "Reading music folders…"
                     else -> "${music.found} tracks found"
                 },
@@ -126,7 +128,7 @@ fun MusicScreen(vm: AppViewModel) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
                     Text("Choose a music folder", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(8.dp))
-                    Text("Every folder is a playlist. Play one album, or shuffle everything inside a parent folder.",
+                    Text("Tap a folder to open it. Play all and Shuffle include its subfolders.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(22.dp))
                     MusicSources(vm, { picker.launch(null) }, {})
@@ -138,9 +140,15 @@ fun MusicScreen(vm: AppViewModel) {
                     placeholder = { Text("Track, artist or album") },
                     trailingIcon = { IconButton(onClick = { search = null }) { Icon(Icons.Outlined.Close, "Close search") } },
                 )
+                if (folder.parentId != null && search == null) {
+                    val path = remember(library, folder.id) { library.path(folder.id) }
+                    Breadcrumbs(path) { folderId = path[it].id }
+                }
                 key(folder.id) {
-                    FolderPlaylist(music, library, folder.id, search.orEmpty().trim(), onFolder = { folderId = it },
-                        onChoose = { choose = true }, onPlaying = { expanded = true })
+                    val state = if (search.isNullOrBlank()) positions.getOrPut(folder.id) { LazyListState() }
+                        else rememberLazyListState()
+                    MusicFolder(music, library, folder.id, search.orEmpty().trim(), state,
+                        onFolder = { search = null; folderId = it }, onChoose = { choose = true }, onPlaying = { expanded = true })
                 }
             }
         }
@@ -154,7 +162,7 @@ fun MusicScreen(vm: AppViewModel) {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Read cloud tags", style = MaterialTheme.typography.titleSmall)
-                        Text("Up to 256 KB per track on unmetered connections. Tags are always saved during playback.",
+                        Text("Read details for visible tracks on unmetered connections. Tags are also saved during playback.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = music.details, onCheckedChange = music::changeDetails)
@@ -198,61 +206,61 @@ private fun MusicSources(vm: AppViewModel, local: () -> Unit, close: () -> Unit)
 }
 
 @Composable
-private fun FolderPlaylist(
-    music: MusicState, library: MusicLibrary, id: String, query: String,
+private fun MusicFolder(
+    music: MusicState, library: MusicLibrary, id: String, query: String, state: LazyListState,
     onFolder: (String) -> Unit, onChoose: () -> Unit, onPlaying: () -> Unit,
 ) {
     val all = library.playlist(id)
-    val tracks = if (query.isBlank()) all else all.filter {
+    val tracks = if (query.isBlank()) library.tracks(id) else all.filter {
         val tags = music.tags[it.file.key]
         listOfNotNull(it.file.name, tags?.title, tags?.artist, tags?.album).any { value -> value.contains(query, true) }
     }
+    val queue = if (query.isBlank()) all else tracks
     val folders = if (query.isBlank()) library.folders(id) else emptyList()
-    if (tracks.isEmpty()) {
+    if (tracks.isEmpty() && folders.isEmpty()) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(56.dp), tint = ColorSchemeAccent)
             Text(if (query.isBlank()) "No music here" else "No matching tracks", style = MaterialTheme.typography.titleMedium)
-            if (query.isBlank()) TextButton(onClick = onChoose) { Text("Choose another folder") }
+            if (query.isBlank() && id == library.root.id) TextButton(onClick = onChoose) { Text("Choose another folder") }
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
+    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (queue.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { music.playback.play(tracks) }, shape = ControlShape, modifier = Modifier.weight(1f).height(48.dp)) {
+                Button(onClick = { music.playback.play(queue) }, shape = ControlShape, modifier = Modifier.weight(1f).height(48.dp)) {
                     Icon(Icons.Filled.PlayArrow, null)
                     Spacer(Modifier.width(6.dp))
                     Text("Play all")
                 }
-                FilledTonalButton(onClick = { music.playback.play(tracks.shuffled()) }, shape = ControlShape,
+                FilledTonalButton(onClick = { music.playback.play(queue.shuffled()) }, shape = ControlShape,
                     modifier = Modifier.weight(1f).height(48.dp)) {
                     Icon(Icons.Filled.Shuffle, null)
                     Spacer(Modifier.width(6.dp))
                     Text("Shuffle")
                 }
             }
+            if (queue.size > tracks.size) Text(
+                "${countLabel(queue.size)} including subfolders", Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        if (folders.isNotEmpty()) item {
-            Text("Playlists", Modifier.padding(start = 18.dp, top = 14.dp), style = MaterialTheme.typography.titleMedium)
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(folders, key = { it.id }) { child ->
-                    val list = library.playlist(child.id)
-                    Column(Modifier.width(128.dp).clip(ControlShape).clickable { onFolder(child.id) }) {
-                        val example = remember(library, child.id) { list.firstOrNull { it.cover != null } ?: list.first() }
-                        Cover(music, example, Modifier.size(128.dp), folder = true)
-                        Text(child.name, Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleSmall)
-                        Text(countLabel(list.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
+        items(folders, key = { "folder:${it.id}" }) { child ->
+            val subfolders = library.folders(child.id).size
+            val direct = library.tracks(child.id).size
+            val subtitle = listOfNotNull(
+                if (subfolders > 0) "$subfolders folder${if (subfolders == 1) "" else "s"}" else null,
+                if (direct > 0) countLabel(direct) else null,
+            ).joinToString(" · ").ifEmpty { "No tracks" }
+            FolderRow(FolderRef(child.id, child.name), Icons.Outlined.Folder, subtitle) { onFolder(child.id) }
+            HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outlineVariant)
         }
-        item {
-            Text(countLabel(tracks.size) + if (folders.isNotEmpty()) " · Including subfolders" else "",
+        if (tracks.isNotEmpty()) item {
+            Text(countLabel(tracks.size) + if (query.isBlank()) " in this folder" else " found",
                 Modifier.padding(start = 18.dp, top = 14.dp, bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
         }
         itemsIndexed(tracks, key = { _, song -> song.file.key }) { i, song ->
+            LaunchedEffect(library, song.file.key, music.details) { music.readDetails(song) }
             SongRow(music, song) {
                 music.playback.play(tracks, i)
                 onPlaying()
@@ -291,10 +299,10 @@ internal fun Song.subtitle(music: MusicState): String {
 }
 
 @Composable
-internal fun Cover(music: MusicState, song: Song, modifier: Modifier, folder: Boolean = false) {
+internal fun Cover(music: MusicState, song: Song, modifier: Modifier) {
     val context = LocalContext.current
     val file = song.cover
-    val live = if (!folder && music.playback.current?.file?.key == song.file.key) music.playback.embeddedArt else null
+    val live = if (music.playback.current?.file?.key == song.file.key) music.playback.embeddedArt else null
     val key = song.file.key
     val stored = file == null && live == null && music.tags[key]?.embeddedCover == true
     var cached by remember(key, stored) { mutableStateOf<ByteArray?>(null) }
@@ -305,7 +313,7 @@ internal fun Cover(music: MusicState, song: Song, modifier: Modifier, folder: Bo
         else (live ?: cached)?.let { ImageRequest.Builder(context).data(it).memoryCacheKey("music-art:$key").build() }
     }
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-        Icon(if (folder) Icons.Outlined.Folder else Icons.Filled.MusicNote, null, Modifier.fillMaxSize(0.42f), tint = ColorSchemeAccent)
+        Icon(Icons.Filled.MusicNote, null, Modifier.fillMaxSize(0.42f), tint = ColorSchemeAccent)
         if (model != null) AsyncImage(model, null, imageLoader = music.playback.sources.images,
             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
@@ -328,9 +336,10 @@ private fun MiniPlayer(music: MusicState, song: Song, expand: () -> Unit) {
                 }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = player::toggle) { PlayIcon(player.playing) }
-            IconButton(onClick = player::next, enabled = player.index < player.queue.lastIndex || player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ALL) {
+            IconButton(onClick = player::next, enabled = player.canGoNext) {
                 Icon(Icons.Filled.SkipNext, "Next")
             }
+            IconButton(onClick = player::stop) { Icon(Icons.Filled.Stop, "Stop playback") }
         }
     }
 }

@@ -119,12 +119,14 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
             for (i in 0 until objects.length()) {
                 val o = objects.getJSONObject(i)
                 val name = o.getString("name")
-                if (!name.startsWith(p.prefix) || name.endsWith('/')) continue
+                if (!name.startsWith(p.prefix)) continue
                 val id = "gs://${p.bucket}/$name"
                 val parent = id.substringBeforeLast('/') + "/"
+                // Preserve folder markers and folders that don't contain a supported audio file.
+                Gcs.addFolderChain(parent, root.id, folders)
+                if (name.endsWith('/')) continue
                 val file = MusicFile.from(id, name.substringAfterLast('/'), parent, o.getString("generation"),
                     o.optString("contentType"), o.optLong("size")) ?: continue
-                Gcs.addFolderChain(parent, root.id, folders)
                 files += file
                 if (file.kind == MusicFile.Kind.Audio) count++
             }

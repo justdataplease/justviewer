@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 (versionCode 11), 29 December 2026
+
+- Open music folders one level at a time. Tap a track to play files in that folder, or use Play all and Shuffle to include subfolders.
+- Show filenames immediately and read missing tags as tracks come into view. Slow Drive requests time out independently of playback.
+- Use Next and Stop side by side in the mini player and on Now playing. Stop clears the queue and keeps the music folder and cache.
+
 ## 0.6.0 (versionCode 10), 29 December 2026
 
 - Choose a separate music folder on a device, in Drive or in Cloud Storage. Every parent playlist includes its subfolders.

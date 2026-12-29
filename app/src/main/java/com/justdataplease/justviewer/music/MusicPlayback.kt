@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /** Only network requests go through the bounded audio cache. Documents stay in their original location. */
 class MusicSources(private val context: Context) {
@@ -62,6 +63,18 @@ class MusicSources(private val context: Context) {
             .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(context.services.http))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         DefaultDataSource.Factory(context, network)
+    }
+
+    // Share cached bytes, but a slow Drive range request must not hold up the music player.
+    val tagFactory by lazy {
+        val http = context.services.http.newBuilder()
+            .callTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build()
+        CacheDataSource.Factory().setCache(cache)
+            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(http))
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
     fun url(file: MusicFile) = when {
@@ -109,6 +122,7 @@ class MusicPlayback(private val context: Context, private val music: MusicState,
         private set
     var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
         private set
+    val canGoNext get() = index < queue.lastIndex || (queue.isNotEmpty() && repeatMode == Player.REPEAT_MODE_ALL)
     var embeddedArt by mutableStateOf<ByteArray?>(null)
         private set
     private var startMs = 0L

@@ -55,8 +55,11 @@ internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
                     }
                 },
                 actions = {
+                    IconToggleButton(checked = lyrics && song.lyrics != null, enabled = song.lyrics != null,
+                        onCheckedChange = { lyrics = it }) {
+                        Icon(Icons.Filled.Lyrics, if (song.lyrics != null) "Lyrics" else "No lyrics")
+                    }
                     IconButton(onClick = { queue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Play queue") }
-                    IconButton(onClick = { player.stop(); collapse() }) { Icon(Icons.Filled.Stop, "Stop playback") }
                 },
             )
         },
@@ -94,21 +97,20 @@ internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically) {
-                        IconToggleButton(checked = lyrics && song.lyrics != null, enabled = song.lyrics != null,
-                            onCheckedChange = { lyrics = it }) {
-                            Icon(Icons.Filled.Lyrics, if (song.lyrics != null) "Lyrics" else "No lyrics")
-                        }
-                        IconButton(onClick = player::previous) { Icon(Icons.Filled.SkipPrevious, "Previous", Modifier.size(32.dp)) }
-                        FilledIconButton(onClick = player::toggle, modifier = Modifier.size(64.dp)) { PlayIcon(player.playing) }
-                        IconButton(onClick = player::next, enabled = player.index < player.queue.lastIndex || player.repeatMode == Player.REPEAT_MODE_ALL) {
-                            Icon(Icons.Filled.SkipNext, "Next", Modifier.size(32.dp))
-                        }
                         IconButton(onClick = player::cycleRepeat) {
                             when (player.repeatMode) {
                                 Player.REPEAT_MODE_ONE -> Icon(Icons.Filled.RepeatOne, "Repeat one", tint = ColorSchemeAccent)
                                 Player.REPEAT_MODE_ALL -> Icon(Icons.Filled.Repeat, "Repeat all", tint = ColorSchemeAccent)
                                 else -> Icon(Icons.Filled.Repeat, "Repeat off", tint = MaterialTheme.colorScheme.outline)
                             }
+                        }
+                        IconButton(onClick = player::previous) { Icon(Icons.Filled.SkipPrevious, "Previous", Modifier.size(32.dp)) }
+                        FilledIconButton(onClick = player::toggle, modifier = Modifier.size(64.dp)) { PlayIcon(player.playing) }
+                        IconButton(onClick = player::next, enabled = player.canGoNext) {
+                            Icon(Icons.Filled.SkipNext, "Next", Modifier.size(32.dp))
+                        }
+                        IconButton(onClick = { player.stop(); collapse() }) {
+                            Icon(Icons.Filled.Stop, "Stop playback", Modifier.size(32.dp))
                         }
                     }
                 }

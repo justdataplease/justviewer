@@ -28,13 +28,27 @@ class MusicLibraryTest {
     @Test fun everyParentIsAPlaylistAndTracksOccurOnce() {
         val library = MusicLibrary(index, emptyMap())
         assertEquals(listOf("group","other"), library.folders("root").map { it.id })
-        assertEquals(listOf("one", "two"), library.folders("group").map { it.id })
+        assertEquals(listOf("one", "two", "empty"), library.folders("group").map { it.id })
         assertEquals(listOf("one/2. Song.flac", "one/10. Finale.ogg", "two/2. Song.flac"),
             library.playlist("group").map { it.file.id })
         val shuffled = library.playlist("root").shuffled()
         assertEquals(5, shuffled.size)
         assertEquals(5, shuffled.distinctBy { it.file.id }.size)
         assertTrue(library.playlist("empty").isEmpty())
+    }
+
+    @Test fun browseOneLevelEvenWhenAParentHasNoDirectSongs() {
+        val library = MusicLibrary(index, emptyMap())
+        assertEquals(listOf("Intro.MP3"), library.tracks("root").map { it.file.name })
+        assertEquals(listOf("Group", "Other"), library.folders("root").map { it.name })
+        assertTrue(library.tracks("group").isEmpty())
+        assertEquals(3, library.folders("group").size)
+        assertEquals(listOf("root", "group", "one"), library.path("one").map { it.id })
+        assertEquals(listOf("one", "one"), library.tracks("one").map { it.file.folderId })
+        assertEquals(listOf("two"), library.tracks("two").map { it.file.folderId })
+        assertTrue(library.tracks("empty").isEmpty())
+        assertEquals(3, library.playlist("group").size)
+        assertEquals(5, library.playlist("root").size)
     }
 
     @Test fun matchSidecarsByStemInTheirFolderAndInheritCommonCovers() {

@@ -222,7 +222,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                     } else Column {
                         Text(if (music) "Music folder" else "Choose a folder", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            if (music) "Every subfolder becomes a playlist" else "Open the gallery or play this folder as music",
+                            if (music) "Browse folders and tap a track to play" else "Open the gallery or browse music here",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -552,7 +552,7 @@ private fun ConnectDrive(vm: AppViewModel) {
 }
 
 @Composable
-private fun Breadcrumbs(path: List<FolderRef>, onPick: (Int) -> Unit) {
+internal fun Breadcrumbs(path: List<FolderRef>, onPick: (Int) -> Unit) {
     LazyRow(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         // Each crumb pads its text by 6 dp, so the first lines up with the rows below at 16 dp.
@@ -597,7 +597,7 @@ private fun PreviewStrip(preview: FolderPreview) {
 }
 
 @Composable
-private fun FolderRow(folder: FolderRef, icon: ImageVector, subtitle: String? = null, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun FolderRow(folder: FolderRef, icon: ImageVector, subtitle: String? = null, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -42,7 +42,7 @@ private class CloudAudio(
         if (!allowed()) throw IOException("Metadata read interrupted")
         val spec = DataSpec.Builder().setUri(sources.url(file)).setKey(file.key)
             .setPosition(position).setLength(size.toLong()).build()
-        DataInputStream(DataSourceInputStream(sources.factory.createDataSource(), spec)).use { input ->
+        DataInputStream(DataSourceInputStream(sources.tagFactory.createDataSource(), spec)).use { input ->
             ByteArray(size).also { input.readFully(it) }
         }
     }

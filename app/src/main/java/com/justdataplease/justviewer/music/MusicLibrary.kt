@@ -54,15 +54,27 @@ data class MusicIndex(
     val scannedAt: Long = System.currentTimeMillis(),
 )
 
-/** A single ordered list. Each playlist is a contiguous slice, including every descendant exactly once. */
+/** Keep the directory listing separate from the recursive queue used by Play all and Shuffle. */
 class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
     private val songs = ArrayList<Song>()
     private val ranges = HashMap<String, IntRange>()
-    private val children = index.folders.values.groupBy { it.parentId }
+    private val direct = HashMap<String, IntRange>()
+    private val children = index.folders.values.groupBy { it.parentId }.mapValues { it.value.sortedWith(folderOrder) }
     val root get() = index.root
 
     fun playlist(id: String): List<Song> = ranges[id]?.let { songs.subList(it.first, it.last + 1) }.orEmpty()
-    fun folders(id: String) = children[id].orEmpty().filter { it.id in ranges }.sortedWith(folderOrder)
+    fun tracks(id: String): List<Song> = direct[id]?.let { songs.subList(it.first, it.last + 1) }.orEmpty()
+    fun folders(id: String) = children[id].orEmpty()
+
+    fun path(id: String): List<FolderRef> {
+        val result = mutableListOf<FolderRef>()
+        var folder = index.folders[id]
+        while (folder != null && result.size < index.folders.size) {
+            result += FolderRef(folder.id, folder.name)
+            folder = index.folders[folder.parentId]
+        }
+        return result.asReversed()
+    }
 
     init {
         val files = index.files.distinctBy { it.id }.groupBy { it.folderId }
@@ -94,7 +106,8 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
                 val text = texts[stem] ?: translations[stem]
                 songs += Song(file, art[stem] ?: fallback ?: inherited, text)
             }
-            children[id].orEmpty().sortedWith(folderOrder).forEach { visit(it.id, common ?: inherited) }
+            if (start < songs.size) direct[id] = start until songs.size
+            folders(id).forEach { visit(it.id, common ?: inherited) }
             if (start < songs.size) ranges[id] = start until songs.size
         }
         visit(root.id, null)

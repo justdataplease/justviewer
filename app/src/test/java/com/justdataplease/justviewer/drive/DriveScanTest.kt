@@ -129,7 +129,13 @@ class DriveScanTest {
         drive.failing = { _, _, q -> assertFalse(q.contains("mimeType")); false }
         val api = DriveApi(OkHttpClient.Builder().addInterceptor(drive).build())
         val result = runBlocking { api.scanMusic(FolderRef("root", "Music")) {} }
-        val song = MusicLibrary(result, emptyMap()).playlist("band").single()
+        val library = MusicLibrary(result, emptyMap())
+        assertEquals("band", library.folders("root").single().id)
+        assertEquals("disc", library.folders("band").single().id)
+        assertTrue(library.tracks("root").isEmpty())
+        assertTrue(library.tracks("band").isEmpty())
+        val song = library.tracks("disc").single()
+        assertEquals(song, library.playlist("band").single())
         assertEquals("track:14", song.file.key)
         assertEquals("art", song.cover?.id)
         assertEquals("lyric", song.lyrics?.id)

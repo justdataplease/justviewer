@@ -18,7 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,12 +39,10 @@ class MusicState(private val context: Context, private val services: Services) {
         private set
     var details by mutableStateOf(services.prefs.readMusicDetails)
         private set
-    var detailsLeft by mutableIntStateOf(0)
-        private set
     var error by mutableStateOf<String?>(null)
         private set
     private var scan: Job? = null
-    private var metadata: Job? = null
+    private val tagReader = TagReader()
     private var cover: Job? = null
     private var cleanup: Job? = null
 
@@ -53,7 +51,6 @@ class MusicState(private val context: Context, private val services: Services) {
         if (scanning) return
         val index = library?.index
         if (index == null || System.currentTimeMillis() - index.scannedAt > 3_600_000) read(folder, cached = true)
-        else if (metadata?.isActive != true) readDetails()
     }
 
     fun refresh() { root?.let { read(it, cached = false) } }
@@ -88,8 +85,6 @@ class MusicState(private val context: Context, private val services: Services) {
 
     private fun read(folder: FolderRef, cached: Boolean) {
         scan?.cancel()
-        metadata?.cancel()
-        detailsLeft = 0
         scanning = true
         found = 0
         error = null
@@ -122,7 +117,6 @@ class MusicState(private val context: Context, private val services: Services) {
             } finally {
                 if (isActive) scanning = false
             }
-            if (error == null) readDetails()
         }
     }
 
@@ -139,47 +133,24 @@ class MusicState(private val context: Context, private val services: Services) {
     fun changeDetails(enabled: Boolean) {
         details = enabled
         services.prefs.readMusicDetails = enabled
-        if (!scanning) readDetails()
     }
 
-    private fun readDetails() {
-        metadata?.cancel()
-        detailsLeft = 0
+    /** A visible track owns its read. Scrolling away or opening another folder cancels it. */
+    suspend fun readDetails(song: Song) {
         val current = library ?: return
+        val key = song.file.key
+        if (key in tags) return
         val local = current.root.id.startsWith("content://")
+        if (!local && (!details || song.file.size <= 0)) return
+        // Avoid starting requests for rows that only flash past during a fling.
+        if (!local) delay(250)
         val network = context.getSystemService(ConnectivityManager::class.java)
-        fun allowed() = local || (details && network?.isActiveNetworkMetered == false)
-        if (!allowed()) return
-        metadata = scope.launch {
-            val known = tags.toMap()
-            val missing = withContext(Dispatchers.Default) {
-                current.playlist(current.root.id).filter { it.file.key !in known && (local || it.file.size > 0) }
-            }
-            if (missing.isEmpty()) return@launch
-            detailsLeft = missing.size
-            try {
-                for (batch in missing.chunked(if (local) 32 else 4)) {
-                    if (!allowed()) break
-                    val result = withContext(Dispatchers.IO) {
-                        val job = coroutineContext[Job]!!
-                        buildMap {
-                            for (song in batch) {
-                                ensureActive()
-                                if (!allowed()) break
-                                playback.sources.readTags(context, song) { job.isActive && allowed() }?.let { put(song.file.key, it) }
-                            }
-                        }
-                    }
-                    // A track may already have supplied more complete tags during playback.
-                    rememberTags(result.filterKeys { it !in tags })
-                    detailsLeft -= batch.size
-                }
-                val snapshot = tags.toMap()
-                library = withContext(Dispatchers.Default) { MusicLibrary(current.index, snapshot) }
-            } finally {
-                if (isActive) detailsLeft = 0
-            }
-        }
+        val value = tagReader.read { active ->
+            fun allowed() = active() && current === library && (local || details && network?.isActiveNetworkMetered == false)
+            if (allowed()) playback.sources.readTags(context, song, ::allowed) else null
+        } ?: return
+        // Never overwrite tags that playback has supplied in the meantime.
+        if (current === library && key !in tags) rememberTags(mapOf(key to value))
     }
 
     fun rememberTags(values: Map<String, Tags>) {
@@ -199,11 +170,8 @@ class MusicState(private val context: Context, private val services: Services) {
     fun forget() {
         val previous = scan
         previous?.cancel()
-        val previousMetadata = metadata
-        previousMetadata?.cancel()
         val previousCover = cover
         previousCover?.cancel()
-        detailsLeft = 0
         scanning = false
         playback.stop()
         releaseTree(root)
@@ -216,7 +184,6 @@ class MusicState(private val context: Context, private val services: Services) {
         cleanup = scope.launch(Dispatchers.IO) {
             pending?.join()
             previous?.join()
-            previousMetadata?.join()
             previousCover?.join()
             store.clear()
             playback.sources.clear()

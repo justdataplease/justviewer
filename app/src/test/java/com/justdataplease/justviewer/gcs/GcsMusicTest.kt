@@ -26,6 +26,10 @@ class GcsMusicTest {
         val api = GcsApi(http)
         val index = runBlocking { api.scanMusic(root) {} }
         val library = MusicLibrary(index, emptyMap())
+        assertEquals(listOf("Group", "Other"), library.folders(root.id).map { it.name })
+        assertTrue(library.tracks(root.id).isEmpty())
+        assertEquals("Album", library.folders("gs://bucket/Songs/Group/").single().name)
+        assertTrue(library.tracks("gs://bucket/Songs/Group/").isEmpty())
         val song = library.playlist(root.id).single()
         assertEquals("gs://bucket/Songs/Group/Album/a #1.mp3:13", song.file.key)
         assertEquals("cover.jpg", song.cover?.name)
