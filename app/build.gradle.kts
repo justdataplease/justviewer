@@ -27,8 +27,8 @@ android {
         applicationId = "com.justdataplease.justviewer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.5.3"
+        versionCode = 10
+        versionName = "0.6.0"
         buildConfigField("String", "DRIVE_API_KEY", "\"$driveApiKey\"")
     }
 
@@ -90,6 +90,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource.okhttp)
     // Reads dates, camera details and embedded thumbnails from the first bytes of Cloud Storage JPEGs.

@@ -21,6 +21,7 @@ import com.justdataplease.justviewer.drive.DriveAuth
 import com.justdataplease.justviewer.gcs.GcsApi
 import com.justdataplease.justviewer.gcs.GcsThumb
 import com.justdataplease.justviewer.gcs.GcsThumbs
+import com.justdataplease.justviewer.music.MusicState
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -68,6 +69,7 @@ class Services(context: Context) {
     val driveApi = DriveApi(http)
     val gcs = GcsApi(http)
     val demo = DemoDrive()
+    val music by lazy { MusicState(context.applicationContext, this) }
 
     /** For players that bypass OkHttp (video frames); public buckets get no header. */
     fun storageHeaders(): Map<String, String> =

@@ -16,9 +16,10 @@ object DriveJson {
     fun quote(value: String): String = "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
     /** Children of any of [parents] that are photos, videos or (when [withFolders]) folders. */
-    fun childrenQuery(parents: List<String>, withFolders: Boolean): String {
+    fun childrenQuery(parents: List<String>, withFolders: Boolean, types: String? = MEDIA_TYPES): String {
         val inParents = parents.joinToString(" or ") { "${quote(it)} in parents" }
-        val kinds = if (withFolders) "(mimeType = '$FOLDER_MIME' or $MEDIA_TYPES)" else MEDIA_TYPES
+        if (types == null) return "($inParents) and trashed = false"
+        val kinds = if (withFolders) "(mimeType = '$FOLDER_MIME' or $types)" else types
         return "($inParents) and trashed = false and $kinds"
     }
 

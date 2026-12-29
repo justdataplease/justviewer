@@ -5,6 +5,8 @@ import com.justdataplease.justviewer.data.DriveUser
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.data.LibraryIndex
 import com.justdataplease.justviewer.data.Media
+import com.justdataplease.justviewer.music.MusicFile
+import com.justdataplease.justviewer.music.MusicIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -99,16 +101,44 @@ class DriveApi(private val http: OkHttpClient, private val retryWait: Long = 1_0
         return FolderPreview(items.sortedByDescending { it.takenAt }, more)
     }
 
+    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (soFar: LibraryIndex) -> Unit): LibraryIndex {
+        val items = ArrayList<Media>()
+        val folders = scanTree(root, includeSubfolders, DriveJson.MEDIA_FIELDS, DriveJson.MEDIA_TYPES,
+            onFile = { f, parent -> DriveJson.parseMedia(f, parent)?.let(items::add) },
+            onPage = { onProgress(LibraryIndex(root, includeSubfolders, ArrayList(items), LinkedHashMap(it), 0)) },
+        )
+        return LibraryIndex(root, includeSubfolders, items, folders, System.currentTimeMillis())
+    }
+
+    suspend fun scanMusic(root: FolderRef, progress: (Int) -> Unit): MusicIndex {
+        val files = ArrayList<MusicFile>()
+        var count = 0
+        // Drive often lists FLAC and sidecars as application/octet-stream. Filter by name after listing.
+        val folders = scanTree(root, true, "id,name,parents,mimeType,modifiedTime,size,version", null,
+            onFile = { f, parent ->
+                val revision = f.optString("version").ifEmpty { f.optString("modifiedTime") + ":" + f.optString("size") }
+                MusicFile.from(f.getString("id"), f.optString("name"), parent, revision, f.optString("mimeType"), f.optLong("size"))?.let {
+                    files += it
+                    if (it.kind == MusicFile.Kind.Audio) count++
+                }
+            },
+            onPage = { progress(count) },
+        )
+        return MusicIndex(root, folders, files)
+    }
+
     /**
      * Reads the tree a level at a time, several requests at once; a page Google is slow or busy with is asked again.
      * Drive answers some big requests with "Internal Error" or not in time, again and again, so a request that keeps
      * failing is split into fewer folders and smaller pages, and the rest of the read stays that small. A folder that
      * fails even alone, in pages of 100, is left out; the read goes on and ends with [PartlyRead].
      */
-    override suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (soFar: LibraryIndex) -> Unit): LibraryIndex = coroutineScope {
+    private suspend fun scanTree(
+        root: FolderRef, includeSubfolders: Boolean, fields: String, types: String?,
+        onFile: (JSONObject, String) -> Unit, onPage: (Map<String, DriveFolder>) -> Unit,
+    ): Map<String, DriveFolder> = coroutineScope {
         val folders = LinkedHashMap<String, DriveFolder>()
         folders[root.id] = DriveFolder(root.id, root.name, null)
-        val items = ArrayList<Media>()
         val seen = HashSet<String>()
         val lock = Any()
         val gate = Semaphore(SCAN_PARALLEL)
@@ -122,7 +152,7 @@ class DriveApi(private val http: OkHttpClient, private val retryWait: Long = 1_0
             val batchSet = batch.toSet()
             try {
                 list(
-                    DriveJson.childrenQuery(batch, includeSubfolders), DriveJson.MEDIA_FIELDS, root.driveId,
+                    DriveJson.childrenQuery(batch, includeSubfolders, types), fields, root.driveId,
                     pageSize = page, tries = if (smallest) SCAN_TRIES else SPLIT_TRIES,
                 ) { files ->
                     synchronized(lock) {
@@ -132,14 +162,15 @@ class DriveApi(private val http: OkHttpClient, private val retryWait: Long = 1_0
                             if (!seen.add(id)) continue
                             val parents = f.optJSONArray("parents")
                             val parent = (0 until (parents?.length() ?: 0)).map { parents!!.getString(it) }.firstOrNull { it in batchSet }
+                                ?: batch.singleOrNull() ?: continue
                             if (f.optString("mimeType") == DriveJson.FOLDER_MIME) {
                                 folders[id] = DriveFolder(id, f.optString("name"), parent)
                                 next += id
                             } else {
-                                DriveJson.parseMedia(f, parent)?.let(items::add)
+                                onFile(f, parent)
                             }
                         }
-                        onProgress(LibraryIndex(root, includeSubfolders, ArrayList(items), LinkedHashMap(folders), 0))
+                        onPage(folders)
                     }
                 }
             } catch (e: IOException) {
@@ -166,10 +197,10 @@ class DriveApi(private val http: OkHttpClient, private val retryWait: Long = 1_0
             level = next
         }
         if (skipped.isNotEmpty()) {
-            if (items.isEmpty() && folders.size == 1) throw skipped.first()
+            if (seen.isEmpty() && folders.size == 1) throw skipped.first()
             throw PartlyRead(skipped.size, skipped.first())
         }
-        LibraryIndex(root, includeSubfolders, items, folders, System.currentTimeMillis())
+        folders
     }
 
     override suspend fun contentSearch(text: String, root: FolderRef): Set<String> {
@@ -201,7 +232,8 @@ class DriveApi(private val http: OkHttpClient, private val retryWait: Long = 1_0
         }
     }
 
-    override fun mediaUrl(item: Media): String = "$BASE/files/${item.id}?alt=media&supportsAllDrives=true"
+    override fun mediaUrl(item: Media): String = mediaUrl(item.id)
+    fun mediaUrl(id: String): String = "$BASE/files/$id?alt=media&supportsAllDrives=true"
 
     private suspend fun list(
         q: String,

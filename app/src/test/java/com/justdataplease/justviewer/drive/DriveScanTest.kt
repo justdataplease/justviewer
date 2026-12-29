@@ -2,6 +2,7 @@ package com.justdataplease.justviewer.drive
 
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.data.LibraryIndex
+import com.justdataplease.justviewer.music.MusicLibrary
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -111,6 +112,28 @@ class DriveScanTest {
         assertTrue(progress.isNotEmpty() && progress.none { it.complete })
         assertEquals(progress.map { it.items.size }.sorted(), progress.map { it.items.size })
         assertEquals(62, progress.last().items.size)
+    }
+
+    @Test fun musicScanTraversesPagedDriveTreeWithoutPhotoFilter() {
+        val drive = FakeDrive(pageSize = 1)
+        drive.folder("band", "root")
+        drive.folder("disc", "band")
+        fun add(id: String, name: String, parent: String, type: String) {
+            drive.files += JSONObject().put("id", id).put("name", name).put("mimeType", type)
+                .put("version", "14").put("parents", JSONArray().put(parent))
+        }
+        add("art", "cover.png", "band", "image/png")
+        add("track", "music.flac", "disc", "application/octet-stream")
+        add("lyric", "music.srt", "disc", "application/x-subrip")
+        add("ignore", "other.mov", "disc", "video/quicktime")
+        drive.failing = { _, _, q -> assertFalse(q.contains("mimeType")); false }
+        val api = DriveApi(OkHttpClient.Builder().addInterceptor(drive).build())
+        val result = runBlocking { api.scanMusic(FolderRef("root", "Music")) {} }
+        val song = MusicLibrary(result, emptyMap()).playlist("band").single()
+        assertEquals("track:14", song.file.key)
+        assertEquals("art", song.cover?.id)
+        assertEquals("lyric", song.lyrics?.id)
+        assertEquals(3, result.files.size)
     }
 
     @Test fun busyPageIsAskedAgain() {

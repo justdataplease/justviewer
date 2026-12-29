@@ -81,7 +81,8 @@ sealed interface Route {
     data object Welcome : Route
     data object Home : Route
     /** [cloudStorage] opens the picker on Cloud Storage instead of Google Drive. */
-    data class Picker(val firstRun: Boolean, val cloudStorage: Boolean = false) : Route
+    data class Picker(val firstRun: Boolean, val cloudStorage: Boolean = false, val music: Boolean = false) : Route
+    data object Music : Route
     data class AlbumView(val album: AlbumKey) : Route {
         /** Kept with the route so the album keeps its scroll position under the viewer. */
         val grid = LazyGridState()
@@ -106,6 +107,7 @@ data class SearchSuggestions(
 class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private val services = app.services
     private val prefs = services.prefs
+    val music get() = services.music
 
     var demo by mutableStateOf(prefs.demo)
         private set
@@ -256,17 +258,26 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { onStartupAuth(services.auth.authorize()) }
             }
         }
+        if (prefs.musicOpen && prefs.musicFolder != null || music.playback.current != null) routes += Route.Music
     }
 
     // ---- Navigation
 
     fun push(route: Route) {
         routes += route
+        if (route == Route.Music) prefs.musicOpen = true
+    }
+
+    fun openMusicFolder(ref: FolderRef) {
+        if (route == Route.SharedLink || (route as? Route.Picker)?.music == true) back()
+        if (route != Route.Music) push(Route.Music)
+        music.choose(ref)
     }
 
     /** Returns false when there is nothing to go back to. */
     fun back(): Boolean {
         if (routes.size <= 1) return false
+        if (route == Route.Music) prefs.musicOpen = false
         routes.removeAt(routes.lastIndex)
         return true
     }
@@ -317,6 +328,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Opens a Drive folder shared with "Anyone with the link", or a public bucket, without signing in. */
     fun openLink(input: String) {
+        val forMusic = routes.getOrNull(routes.lastIndex - 1) == Route.Music
         linkError = null
         val driveId = DriveLinks.folderId(input)
         val bucket = if (driveId == null) Gcs.parse(input) else null
@@ -332,6 +344,10 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     services.driveApi.folderRef(driveId)
                 } else {
                     bucket!!.ref().also { services.gcs.folders(FolderLocation.Children(it)) }
+                }
+                if (forMusic) {
+                    if (route == Route.SharedLink && routes.getOrNull(routes.lastIndex - 1) == Route.Music) openMusicFolder(ref)
+                    return@launch
                 }
                 if (demo) {
                     demo = false
@@ -419,6 +435,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** A different Google account was picked: start over with that account's Drive. */
     fun switchAccount(email: String) {
         if (email == prefs.account) return
+        music.forget()
         val access = if (driveAllowed) Access.Drive else Access.Storage
         services.auth.signOut()
         services.auth.account = email
@@ -470,6 +487,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     prefs.linkMode = false
                 }
                 when {
+                    // Sign-in from the music picker keeps that picker open. The gallery can be set up later.
+                    routes.first() == Route.Welcome && Route.Music in routes -> {
+                        routes[0] = Route.Home
+                        if (folder == null) routes.add(1, Route.Picker(firstRun = true))
+                    }
                     // The first sign-in, from Welcome or a screen opened from it (the own-project setup).
                     routes.first() is Route.Welcome -> {
                         routes.clear()
@@ -499,6 +521,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     @OptIn(ExperimentalCoilApi::class)
     fun disconnect() {
+        music.forget()
         val wasDemo = demo
         viewModelScope.launch {
             val token = services.auth.signOut()

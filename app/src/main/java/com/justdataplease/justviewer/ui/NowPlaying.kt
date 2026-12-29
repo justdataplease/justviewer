@@ -1,0 +1,173 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.justdataplease.justviewer.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import com.justdataplease.justviewer.music.LyricLine
+import com.justdataplease.justviewer.music.Lyrics
+import com.justdataplease.justviewer.music.MusicFile
+import com.justdataplease.justviewer.music.MusicPlayback
+import com.justdataplease.justviewer.music.MusicState
+import com.justdataplease.justviewer.music.Song
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
+    val player = music.playback
+    val tags = music.tags[song.file.key]
+    var queue by remember { mutableStateOf(false) }
+    var lyrics by remember { mutableStateOf(false) }
+    var position by remember(song.file.key) { mutableLongStateOf(player.position()) }
+    LaunchedEffect(song.file.key) {
+        while (true) {
+            position = player.position()
+            delay(300)
+        }
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = collapse) { Icon(Icons.Filled.KeyboardArrowDown, "Minimize") } },
+                title = {
+                    Column {
+                        Text("Now playing", style = MaterialTheme.typography.titleMedium)
+                        Text("${player.index + 1} of ${player.queue.size}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { queue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Play queue") }
+                    IconButton(onClick = { player.stop(); collapse() }) { Icon(Icons.Filled.Stop, "Stop playback") }
+                },
+            )
+        },
+    ) { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val wide = maxWidth > maxHeight
+            val media: @Composable (Modifier) -> Unit = { modifier ->
+                Box(modifier.padding(20.dp), contentAlignment = Alignment.Center) {
+                    if (lyrics && song.lyrics != null) LyricsView(player, song.lyrics, position)
+                    else Cover(music, song, Modifier.aspectRatio(1f))
+                }
+            }
+            val controls: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(tags?.title ?: song.file.stem, style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(song.subtitle(music), style = MaterialTheme.typography.bodyLarge, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(16.dp))
+                    if (player.failed) Text("Couldn't play this track. Retry or skip to the next one.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    if (player.buffering) LinearProgressIndicator(Modifier.fillMaxWidth(), color = ColorSchemeAccent)
+                    val duration = tags?.duration ?: 0L
+                    var dragging by remember(song.file.key) { mutableStateOf<Float?>(null) }
+                    val progress = dragging ?: position.toFloat()
+                    Slider(
+                        value = progress.coerceIn(0f, duration.toFloat()), onValueChange = { dragging = it },
+                        onValueChangeFinished = { dragging?.let { player.seek(it.toLong()) }; dragging = null },
+                        enabled = duration > 0, valueRange = 0f..maxOf(duration.toFloat(), 1f),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatDuration(progress.toLong()), style = MaterialTheme.typography.labelMedium)
+                        Text(if (duration > 0) formatDuration(duration) else "–:––", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconToggleButton(checked = lyrics && song.lyrics != null, enabled = song.lyrics != null,
+                            onCheckedChange = { lyrics = it }) {
+                            Icon(Icons.Filled.Lyrics, if (song.lyrics != null) "Lyrics" else "No lyrics")
+                        }
+                        IconButton(onClick = player::previous) { Icon(Icons.Filled.SkipPrevious, "Previous", Modifier.size(32.dp)) }
+                        FilledIconButton(onClick = player::toggle, modifier = Modifier.size(64.dp)) { PlayIcon(player.playing) }
+                        IconButton(onClick = player::next, enabled = player.index < player.queue.lastIndex || player.repeatMode == Player.REPEAT_MODE_ALL) {
+                            Icon(Icons.Filled.SkipNext, "Next", Modifier.size(32.dp))
+                        }
+                        IconButton(onClick = player::cycleRepeat) {
+                            when (player.repeatMode) {
+                                Player.REPEAT_MODE_ONE -> Icon(Icons.Filled.RepeatOne, "Repeat one", tint = ColorSchemeAccent)
+                                Player.REPEAT_MODE_ALL -> Icon(Icons.Filled.Repeat, "Repeat all", tint = ColorSchemeAccent)
+                                else -> Icon(Icons.Filled.Repeat, "Repeat off", tint = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    }
+                }
+            }
+            if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                media(Modifier.weight(1f).fillMaxHeight())
+                controls(Modifier.weight(1f))
+            } else Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                media(Modifier.weight(1f).fillMaxWidth())
+                controls(Modifier.fillMaxWidth())
+            }
+        }
+    }
+    BackHandler(enabled = lyrics && song.lyrics != null) { lyrics = false }
+    if (queue) ModalBottomSheet(onDismissRequest = { queue = false }) {
+        Text("Play queue", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.titleLarge)
+        LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = player.index)) {
+            itemsIndexed(player.queue, key = { _, it -> it.file.key }) { i, item ->
+                SongRow(music, item) { player.select(i); queue = false }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsView(player: MusicPlayback, file: MusicFile, position: Long) {
+    var lines by remember(file) { mutableStateOf<List<LyricLine>?>(null) }
+    var error by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(file) {
+        try {
+            lines = player.sources.lyrics(file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = true
+        }
+    }
+    val text = lines
+    when {
+        error -> Text("Couldn't read ${file.name}")
+        text == null -> CircularProgressIndicator()
+        text.isEmpty() -> Text("No lyrics in ${file.name}")
+        else -> {
+            val active = Lyrics.active(text, position)
+            val state = rememberLazyListState()
+            LaunchedEffect(active, file) {
+                if (active >= 0) state.animateScrollToItem((active - 1).coerceAtLeast(0))
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = state, horizontalAlignment = Alignment.CenterHorizontally) {
+                itemsIndexed(text) { index, line ->
+                    Text(line.text,
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = line.start != null) {
+                            line.start?.let(player::seek)
+                        }.padding(vertical = 9.dp),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (index == active) ColorSchemeAccent else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Screenshot
@@ -135,6 +136,10 @@ fun HomeScreen(vm: AppViewModel) {
                 NavigationBarItem(
                     selected = vm.tab == 2, onClick = { vm.tab = 2 }, colors = colors, label = { Text("Search") },
                     icon = { Icon(if (vm.tab == 2) Icons.Filled.Search else Icons.Outlined.Search, null) },
+                )
+                NavigationBarItem(
+                    selected = false, onClick = { vm.push(Route.Music) }, colors = colors, label = { Text("Music") },
+                    icon = { Icon(Icons.Outlined.LibraryMusic, null) },
                 )
             }
         },

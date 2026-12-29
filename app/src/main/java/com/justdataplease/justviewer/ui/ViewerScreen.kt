@@ -447,7 +447,9 @@ private fun ZoomableImage(
 private fun rememberPlayer(context: Context): ExoPlayer {
     val player = remember {
         val source = DefaultMediaSourceFactory(OkHttpDataSource.Factory(context.services.http))
-        ExoPlayer.Builder(context).setMediaSourceFactory(source).build().apply { repeatMode = Player.REPEAT_MODE_OFF }
+        ExoPlayer.Builder(context).setMediaSourceFactory(source)
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
+            .build().apply { repeatMode = Player.REPEAT_MODE_OFF }
     }
     DisposableEffect(player) { onDispose { player.release() } }
     return player

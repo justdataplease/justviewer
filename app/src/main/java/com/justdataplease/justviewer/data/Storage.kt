@@ -1,6 +1,7 @@
 package com.justdataplease.justviewer.data
 
 import android.content.Context
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -63,6 +64,18 @@ class Prefs(context: Context) {
     var folder: FolderRef?
         get() = sp.getString("folder", null)?.let { decodeFolder(JSONObject(it)) }
         set(value) = sp.edit().putString("folder", value?.let { encodeFolder(it).toString() }).apply()
+
+    var musicFolder: FolderRef?
+        get() = sp.getString("music_folder", null)?.let { decodeFolder(JSONObject(it)) }
+        set(value) = sp.edit { putString("music_folder", value?.let { encodeFolder(it).toString() }) }
+
+    var musicOpen: Boolean
+        get() = sp.getBoolean("music_open", false)
+        set(value) = sp.edit { putBoolean("music_open", value) }
+
+    var readMusicDetails: Boolean
+        get() = sp.getBoolean("music_details", true)
+        set(value) = sp.edit { putBoolean("music_details", value) }
 
     /** Recently opened folders, newest first. */
     var recentFolders: List<FolderRef>

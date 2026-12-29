@@ -4,6 +4,9 @@ Your Google Drive and Google Cloud Storage photos in a fast, Google Photos-style
 Storage path; its photos and videos fill a timeline, and its subfolders become albums. JustPhotoViewer only reads. It never
 uploads, changes, moves or deletes anything in Drive or Cloud Storage.
 
+**Music** plays a separate folder from the device, Google Drive or Cloud Storage. The music folder and the photo
+gallery can be changed independently.
+
 Called JustViewer until 0.3.0. The package (`com.justdataplease.justviewer`), this folder and the GitHub repository keep
 the old name so Google sign-in and updates keep working.
 
@@ -37,6 +40,31 @@ Cloud Storage keeps no photo metadata or thumbnails, so JustPhotoViewer makes it
   (Settings → Read photo details). Until then dates come from file names, the upload's preserved file time
   (`goog-reserved-file-mtime`) or the upload time. The library is cached on the phone and checked against Drive again after an hour or
 on pull to refresh.
+
+## Music folders
+
+Open **Music folders** on the welcome screen or **Music** in the gallery. Choose **This device**, **Google Drive**,
+**Cloud Storage** or **Shared link**. The device option uses Android's folder picker and needs no Google account.
+When browsing cloud folders from the gallery, **Use this folder for music** works directly from the picker.
+
+- Every folder with tracks anywhere inside is a playlist. For example, a folder with two disc folders has a combined
+  playlist plus one for each disc. **Play all** and **Shuffle** use the current folder and all its descendants.
+  Search narrows those actions to the results. Each track occurs once per pass unless repeat is enabled.
+- Tap a track or the mini player for playback controls, seeking, repeat and the queue. Playback continues with the
+  screen locked. The app remembers the queue order and periodically saves the position. Reopening after a restart
+  restores it paused. Stop clears the queue.
+- Save a picture with the same base name as a track, or use `cover.jpg`, `folder.png` or `front.webp` for an album.
+  Subfolders can inherit a parent cover. The player also reads embedded album art.
+- Put UTF-8 lyrics next to a track with the same base name, such as `01 Song.mp3` and `01 Song.lrc`.
+  The lyrics button supports LRC, SRT, WebVTT and plain TXT. Tap a timed line to seek.
+- Refresh checks for changed files. Local tags are read on the phone. For Drive and Cloud Storage, **Read cloud tags**
+  uses up to 256 KiB of audio per track on unmetered connections. Disable it in the music folder menu to read tags only
+  during playback. Missing details fall back to file and folder names.
+- The app saves the index and tags. A 64 MiB image cache holds covers and a separate 512 MiB cache holds recently
+  streamed audio and lyrics.
+  Android can reclaim cache space, and an uncached part of a track still needs a connection.
+  **Change music folder → Forget folder and clear music cache** stops playback, releases device access and clears
+  the music index, queue, tags, covers and cached audio. Disconnect also clears the gallery and photo cache.
 
 ## Google sign-in
 
@@ -76,6 +104,7 @@ pictures in folders, drawn on the phone. Any build opens it with
 | `app/src/main/java/.../drive` | Drive REST client, authorization, folder scan |
 | `app/src/main/java/.../gcs` | Cloud Storage JSON API client, paths, previews and EXIF reading |
 | `app/src/main/java/.../data` | Model, date-taken rules, grouping, albums, search, on-phone cache |
+| `app/src/main/java/.../music` | Folder playlists, track metadata, lyrics, saved queue and Media3 playback service |
 | `app/src/main/java/.../ui` | Compose screens: grid, viewer, albums, search, folder picker, settings |
 | `app/src/main/java/.../demo` | The generated sample library |
 | `app/oauth` | The Android OAuth client files from Google Cloud (ids only, no secrets; nothing reads them) |

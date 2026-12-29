@@ -99,7 +99,7 @@ fun SharedLinkScreen(vm: AppViewModel) {
             Step(3, "Paste gs://bucket/folder above.")
             HelpLink("Making data public", PUBLIC_BUCKET_HELP)
         }
-        Note("Anyone with the link can see these photos. To keep a folder private, sign in instead.")
+        Note("Anyone with the link can access these files. To keep a folder private, sign in instead.")
     }
 }
 

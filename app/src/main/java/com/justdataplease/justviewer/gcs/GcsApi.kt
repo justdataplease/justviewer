@@ -4,6 +4,8 @@ import com.justdataplease.justviewer.data.DriveFolder
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.data.LibraryIndex
 import com.justdataplease.justviewer.data.Media
+import com.justdataplease.justviewer.music.MusicFile
+import com.justdataplease.justviewer.music.MusicIndex
 import com.justdataplease.justviewer.drive.DriveException
 import com.justdataplease.justviewer.drive.FolderLocation
 import com.justdataplease.justviewer.drive.FolderPreview
@@ -107,6 +109,30 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
         return LibraryIndex(root, includeSubfolders, items, folders, System.currentTimeMillis())
     }
 
+    suspend fun scanMusic(root: FolderRef, progress: (Int) -> Unit): MusicIndex {
+        val p = Gcs.path(root)
+        val folders = linkedMapOf(root.id to DriveFolder(root.id, root.name, null))
+        val files = ArrayList<MusicFile>()
+        var count = 0
+        list(p.bucket, p.prefix, delimiter = false, fields = "nextPageToken,items(name,contentType,generation,size)", tries = SCAN_TRIES) { page ->
+            val objects = page.optJSONArray("items") ?: JSONArray()
+            for (i in 0 until objects.length()) {
+                val o = objects.getJSONObject(i)
+                val name = o.getString("name")
+                if (!name.startsWith(p.prefix) || name.endsWith('/')) continue
+                val id = "gs://${p.bucket}/$name"
+                val parent = id.substringBeforeLast('/') + "/"
+                val file = MusicFile.from(id, name.substringAfterLast('/'), parent, o.getString("generation"),
+                    o.optString("contentType"), o.optLong("size")) ?: continue
+                Gcs.addFolderChain(parent, root.id, folders)
+                files += file
+                if (file.kind == MusicFile.Kind.Audio) count++
+            }
+            progress(count)
+        }
+        return MusicIndex(root, folders, files)
+    }
+
     override suspend fun contentSearch(text: String, root: FolderRef): Set<String> = emptySet()
 
     override suspend fun download(item: Media, out: OutputStream, onBytes: (Long) -> Unit) {
@@ -129,8 +155,12 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
         }
     }
 
-    override fun mediaUrl(item: Media): String {
-        val (bucket, name) = Gcs.objectOf(item)
+    override fun mediaUrl(item: Media): String = mediaUrl(item.id)
+
+    fun mediaUrl(id: String): String {
+        val path = id.removePrefix("gs://")
+        val bucket = path.substringBefore('/')
+        val name = path.substringAfter('/')
         return MEDIA.newBuilder().addPathSegment(bucket).addPathSegment("o").addPathSegment(name)
             .addQueryParameter("alt", "media").build().toString()
     }

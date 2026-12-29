@@ -1,6 +1,7 @@
 package com.justdataplease.justviewer
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Bundle
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
@@ -39,6 +40,8 @@ import com.justdataplease.justviewer.ui.AlbumScreen
 import com.justdataplease.justviewer.ui.ColorSchemeAccent
 import com.justdataplease.justviewer.ui.FolderPickerScreen
 import com.justdataplease.justviewer.ui.HomeScreen
+import com.justdataplease.justviewer.ui.MusicScreen
+import com.justdataplease.justviewer.music.OPEN_MUSIC
 import com.justdataplease.justviewer.ui.OwnProjectScreen
 import com.justdataplease.justviewer.ui.SettingsScreen
 import com.justdataplease.justviewer.ui.SharedLinkScreen
@@ -55,6 +58,11 @@ class MainActivity : ComponentActivity() {
         // adb shell am start -n com.justdataplease.justviewer/.MainActivity --ez demo true
         if (savedInstanceState == null && intent?.getBooleanExtra("demo", false) == true && !vm.demo) vm.startDemo()
         setContent { ViewerTheme { App(vm, onExit = ::finish) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == OPEN_MUSIC && vm.music.playback.current != null && vm.route != Route.Music) vm.push(Route.Music)
     }
 
     override fun onResume() {
@@ -98,7 +106,8 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             when (route) {
                 Route.Welcome -> WelcomeScreen(vm)
                 Route.Home -> HomeScreen(vm)
-                is Route.Picker -> FolderPickerScreen(vm, route.firstRun, route.cloudStorage) { if (!vm.back()) onExit() }
+                is Route.Picker -> FolderPickerScreen(vm, route.firstRun, route.cloudStorage, route.music) { if (!vm.back()) onExit() }
+                Route.Music -> MusicScreen(vm)
                 is Route.AlbumView -> AlbumScreen(vm, route)
                 Route.Settings -> SettingsScreen(vm)
                 Route.SharedLink -> SharedLinkScreen(vm)

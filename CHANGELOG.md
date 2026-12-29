@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 (versionCode 10), 29 December 2026
+
+- Choose a separate music folder on a device, in Drive or in Cloud Storage. Every parent playlist includes its subfolders.
+- Play or shuffle the folder, search by title, artist or album, and resume the queue. Android media controls work in the background.
+- Read track tags, folder pictures, embedded artwork and matching LRC, SRT, VTT or TXT files. Cache streamed audio on the phone.
+
 ## 0.5.3 (versionCode 9), 12 December 2026
 
 - The app has no ads any more, and no Remove ads purchase: the timeline, the albums, the viewer and Settings show only the

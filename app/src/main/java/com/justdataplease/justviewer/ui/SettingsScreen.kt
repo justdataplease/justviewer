@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -228,7 +229,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     Spacer(Modifier.width(16.dp))
                     Text(
                         "JustPhotoViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
-                            "or deletes your files, and it has no servers of its own: photos go straight from Google to this phone.",
+                            "or deletes your files. Cloud photos and music go straight from Google to this phone.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -251,9 +252,9 @@ fun SettingsScreen(vm: AppViewModel) {
         text = {
             Text(
                 when {
-                    vm.demo -> "You can connect your Google Drive afterwards."
-                    vm.linkMode -> "JustPhotoViewer forgets the link and removes its cached library, thumbnails, favorites and archive from this phone."
-                    else -> "JustPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes."
+                    vm.demo -> "This also stops playback and clears the music library on this phone."
+                    vm.linkMode -> "JustPhotoViewer forgets the link and removes its cached libraries, music, thumbnails, favorites and archive from this phone."
+                    else -> "JustPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, music, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes."
                 },
             )
         },
@@ -348,14 +349,14 @@ fun WelcomeScreen(vm: AppViewModel) {
             Text("JustPhotoViewer", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your Google Drive and Cloud Storage photos in a fast, familiar gallery.",
+                "Browse your photos and play music by folder.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(32.dp))
             Feature(Icons.Outlined.Folder, "Pick a folder or a bucket", "Any Google Drive folder or Cloud Storage path: its photos and videos fill a timeline, its subfolders become albums.")
-            Feature(Icons.Outlined.GridView, "Made for browsing", "Pinch the grid, drag to select, swipe through photos, play videos.")
+            Feature(Icons.Outlined.LibraryMusic, "Play music by folder", "Use your device, Drive or Cloud Storage. Shuffle includes every subfolder.")
             Feature(Icons.Outlined.Lock, "Read-only", "JustPhotoViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
             Spacer(Modifier.height(32.dp))
             Button(
@@ -378,6 +379,12 @@ fun WelcomeScreen(vm: AppViewModel) {
                 Icon(Icons.Outlined.Cloud, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text("Open Google Cloud Storage")
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = { vm.push(Route.Music) }, shape = ControlShape, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Music folders")
             }
             vm.authError?.let {
                 Spacer(Modifier.height(14.dp))

@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.justdataplease.justviewer.AppViewModel
+import com.justdataplease.justviewer.Route
 import com.justdataplease.justviewer.MediaImages
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.drive.FolderLocation
@@ -110,14 +111,15 @@ private sealed interface Listing {
 
 /** Browse Google Drive or Cloud Storage and pick the folder the gallery shows. */
 @Composable
-fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolean, onBack: () -> Unit) {
+fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolean, music: Boolean, onBack: () -> Unit) {
+    val open = if (music) vm::openMusicFolder else vm::openFolder
     val recents = vm.recentFolders
     val driveReady = vm.driveAllowed || vm.demo
     var source by remember {
         mutableStateOf(
             when {
                 cloudStorage -> Source.Cloud
-                recents.isNotEmpty() && !firstRun -> Source.Recent
+                recents.isNotEmpty() && !firstRun && !music -> Source.Recent
                 !driveReady && vm.storageAllowed -> Source.Cloud
                 else -> Source.MyDrive
             },
@@ -185,7 +187,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
         } catch (e: Exception) {
             Listing.Failed(e.readable("Couldn't open this folder."))
         }
-        if (current != null && !current.isProject && submitted.isBlank()) {
+        if (!music && current != null && !current.isProject && submitted.isBlank()) {
             preview = runCatching { vm.sourceOf(current).preview(current) }.getOrNull()
         }
     }
@@ -218,9 +220,9 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else Column {
-                        Text("Choose a folder", style = MaterialTheme.typography.titleLarge)
+                        Text(if (music) "Music folder" else "Choose a folder", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "JustPhotoViewer shows its photos and videos, subfolders included",
+                            if (music) "Every subfolder becomes a playlist" else "Open the gallery or play this folder as music",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -236,8 +238,12 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
             Surface(tonalElevation = 3.dp, shadowElevation = 8.dp) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) {
                     val openable = current != null && !current.isProject && submitted.isBlank()
+                    if (!music && !vm.demo) TextButton(
+                        onClick = { if (openable) vm.openMusicFolder(current) else vm.push(Route.Music) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (openable) "Use this folder for music" else "Music folders") }
                     Button(
-                        onClick = { current?.let(vm::openFolder) },
+                        onClick = { current?.let(open) },
                         enabled = openable,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         shape = ControlShape,
@@ -245,6 +251,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                     ) {
                         Text(
                             when {
+                                openable && music -> "Use “${current.name}” for music"
                                 openable -> "Open “${current.name}”"
                                 current?.isProject == true -> "Pick a bucket"
                                 else -> "Pick a folder"
@@ -278,6 +285,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                 CloudHome(
                     vm = vm,
                     projects = listing,
+                    onOpen = open,
                     onPath = { p ->
                         path.clear()
                         path += Gcs.Path(p.bucket, "").ref()
@@ -317,7 +325,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                         when {
                             submitted.isNotBlank() -> "No folders named like “$submitted”."
                             current?.isProject == true -> "No buckets in “${current.name}” that your account can see."
-                            current != null -> if (preview?.items.isNullOrEmpty()) "No photos or folders here." else "No subfolders. Open this folder to see its photos."
+                            current != null -> if (music) "No subfolders. Open this folder to find its tracks." else "No subfolders. Open this folder to see what's inside."
                             source == Source.Drives -> "You aren't a member of any shared drives."
                             else -> "No folders here."
                         },
@@ -345,7 +353,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                                 path.clear()
                             }
                             if (recentTop) {
-                                vm.openFolder(f)
+                                open(f)
                             } else path.add(f)
                         }
                         HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -364,6 +372,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
 private fun CloudHome(
     vm: AppViewModel,
     projects: Listing,
+    onOpen: (FolderRef) -> Unit,
     onPath: (Gcs.Path) -> Unit,
     onProject: (FolderRef) -> Unit,
     onRetry: () -> Unit,
@@ -434,7 +443,7 @@ private fun CloudHome(
         if (recents.isNotEmpty()) {
             item { SectionTitle("Recent") }
             items(recents, key = { "recent:" + it.id }) { f ->
-                FolderRow(f, Icons.Outlined.Cloud, subtitle = f.id.trimEnd('/'), onRemove = { vm.forgetFolder(f) }) { vm.openFolder(f) }
+                FolderRow(f, Icons.Outlined.Cloud, subtitle = f.id.trimEnd('/'), onRemove = { vm.forgetFolder(f) }) { onOpen(f) }
                 HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
