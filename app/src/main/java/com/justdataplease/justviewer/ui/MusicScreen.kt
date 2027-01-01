@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -49,54 +48,51 @@ fun MusicScreen(vm: AppViewModel) {
     val music = vm.music
     val root = music.root
     val library = music.library
-    var folderId by remember(root?.id) { mutableStateOf(root?.id) }
-    val positions = remember(root?.id) { mutableMapOf<String, LazyListState>() }
-    val folder = library?.index?.folders[folderId] ?: library?.index?.folders[root?.id]
+    val place = vm.musicPlace(root?.id)
+    val folder = library?.index?.folders[place.folder] ?: library?.index?.folders[root?.id]
+    val search = place.search
     var choose by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
-    var search by remember(folder?.id) { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) music.selectTree(uri)
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { music.load() }
+    val inside = search != null || folder?.parentId != null
     fun back() {
-        when {
-            expanded -> expanded = false
-            search != null -> search = null
-            folder?.parentId != null -> folderId = folder.parentId
-            else -> vm.back()
-        }
+        if (search != null) place.search = null else place.folder = folder?.parentId
     }
-    BackHandler { back() }
+    BackHandler(enabled = inside) { back() }
     val song = music.playback.current
-    if (expanded && song != null) {
-        NowPlaying(music, song, vm.showLyrics) { expanded = false }
-        return
-    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { if (inside) IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 title = {
-                    Column {
-                        Text(folder?.name ?: root?.name ?: "Music", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (root != null) {
-                            val source = when {
-                                root.isGcs -> "Cloud Storage"
-                                root.id.startsWith("content://") -> "On device"
-                                else -> "Google Drive"
-                            }
-                            Text(source,
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!inside) {
+                            BrandTile(32.dp)
+                            Spacer(Modifier.width(16.dp))
+                        }
+                        Column {
+                            Text(folder?.name ?: root?.name ?: "Music", style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (root != null) {
+                                val source = when {
+                                    root.isGcs -> "Cloud Storage"
+                                    root.id.startsWith("content://") -> "On device"
+                                    else -> "Google Drive"
+                                }
+                                Text(source,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 },
                 actions = {
                     if (root != null) {
-                        if (library != null) IconButton(onClick = { search = if (search == null) "" else null }) {
+                        if (library != null) IconButton(onClick = { place.search = if (search == null) "" else null }) {
                             Icon(Icons.Outlined.Search, "Search music")
                         }
                         IconButton(onClick = music::refresh, enabled = !music.scanning) { Icon(Icons.Outlined.Refresh, "Refresh music") }
@@ -105,19 +101,14 @@ fun MusicScreen(vm: AppViewModel) {
                 },
             )
         },
-        bottomBar = {
-            if (song != null) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Box(Modifier.navigationBarsPadding()) { MiniPlayer(music, song) { expanded = true } }
-            }
-        },
+        bottomBar = { if (song != null) MiniPlayer(music, song) { vm.push(Route.NowPlaying) } },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (music.scanning) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = ColorSchemeAccent)
-                Text(when {
-                    music.found == 0 -> "Reading music folders…"
-                    else -> "${music.found} tracks found"
-                },
+                // A quick check of music that's already here doesn't push the list down.
+                if (library == null || music.found > 0) Text(
+                    if (music.found == 0) "Reading music folders…" else "${music.found} tracks found",
                     Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
             }
             music.error?.let {
@@ -140,20 +131,20 @@ fun MusicScreen(vm: AppViewModel) {
                 }
             } else if (library != null && folder != null) {
                 if (search != null) OutlinedTextField(
-                    value = search.orEmpty(), onValueChange = { search = it }, singleLine = true,
+                    value = search, onValueChange = { place.search = it }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     placeholder = { Text("Track, artist or album") },
-                    trailingIcon = { IconButton(onClick = { search = null }) { Icon(Icons.Outlined.Close, "Close search") } },
+                    trailingIcon = { IconButton(onClick = { place.search = null }) { Icon(Icons.Outlined.Close, "Close search") } },
                 )
                 if (folder.parentId != null && search == null) {
                     val path = remember(library, folder.id) { library.path(folder.id) }
-                    Breadcrumbs(path) { folderId = path[it].id }
+                    Breadcrumbs(path) { place.folder = path[it].id }
                 }
                 key(folder.id) {
-                    val state = if (search.isNullOrBlank()) positions.getOrPut(folder.id) { LazyListState() }
-                        else rememberLazyListState()
-                    MusicFolder(music, library, folder.id, search.orEmpty().trim(), state,
-                        onFolder = { search = null; folderId = it }, onChoose = { choose = true }, onPlaying = { expanded = true })
+                    val query = search.orEmpty().trim()
+                    val state = place.positions.getOrPut("${folder.id} $query") { LazyListState() }
+                    MusicFolder(music, library, folder.id, query, state,
+                        onFolder = { place.search = null; place.folder = it }, onChoose = { choose = true }, onPlaying = { vm.push(Route.NowPlaying) })
                 }
             }
         }
@@ -330,7 +321,7 @@ internal fun Cover(music: MusicState, song: Song, modifier: Modifier) {
 private fun MiniPlayer(music: MusicState, song: Song, expand: () -> Unit) {
     val player = music.playback
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = expand) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(music, song, Modifier.size(48.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

@@ -70,7 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.justdataplease.justviewer.AppViewModel
-import com.justdataplease.justviewer.Route
 import com.justdataplease.justviewer.MediaImages
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.drive.FolderLocation
@@ -244,9 +243,10 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) {
                     val openable = current != null && !current.isProject && submitted.isBlank()
                     if (!music && !vm.demo) TextButton(
-                        onClick = { if (openable) vm.openMusicFolder(current) else vm.push(Route.Music) },
+                        onClick = { current?.let(vm::openMusicFolder) },
+                        enabled = openable,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (openable) "Use this folder for music" else "Music folders") }
+                    ) { Text("Use this folder for music") }
                     Button(
                         onClick = { current?.let(open) },
                         enabled = openable,

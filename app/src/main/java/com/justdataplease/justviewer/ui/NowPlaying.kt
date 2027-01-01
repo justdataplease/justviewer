@@ -29,13 +29,18 @@ import com.justdataplease.justviewer.music.Lyrics
 import com.justdataplease.justviewer.music.MusicFile
 import com.justdataplease.justviewer.music.MusicPlayback
 import com.justdataplease.justviewer.music.MusicState
-import com.justdataplease.justviewer.music.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun NowPlaying(music: MusicState, song: Song, lyricsFirst: Boolean, collapse: () -> Unit) {
+internal fun NowPlaying(music: MusicState, lyricsFirst: Boolean, collapse: () -> Unit) {
     val player = music.playback
+    val song = player.current
+    if (song == null) {
+        // Stopped from outside the app.
+        LaunchedEffect(Unit) { collapse() }
+        return
+    }
     val tags = music.tags[song.file.key]
     var queue by remember { mutableStateOf(false) }
     // The button counts until the player is closed; the setting decides how it opens.

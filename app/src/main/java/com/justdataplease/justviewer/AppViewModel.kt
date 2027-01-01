@@ -7,7 +7,9 @@ import android.content.ContentValues
 import android.content.Intent
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -88,6 +90,8 @@ sealed interface Route {
     /** [cloudStorage] opens the picker on Cloud Storage instead of Google Drive. */
     data class Picker(val firstRun: Boolean, val cloudStorage: Boolean = false, val music: Boolean = false) : Route
     data object Music : Route
+    /** The player in full, over the music folders. */
+    data object NowPlaying : Route
     data class AlbumView(val album: AlbumKey) : Route {
         /** Kept with the route so the album keeps its scroll position under the viewer. */
         val grid = LazyGridState()
@@ -97,7 +101,17 @@ sealed interface Route {
     data object SharedLink : Route
     /** Signing in through the person's own Google Cloud project. */
     data object OwnProject : Route
-    data class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false) : Route
+    data class Viewer(val items: List<Media>, val start: Int, val slideshow: Boolean = false) : Route {
+        /** Kept with the route so the viewer is on the same photo after a look at the music. */
+        val pager = PagerState(currentPage = start) { items.size }
+    }
+}
+
+/** The folder, search and scrolling of the music in [root], kept while Images or the player is open. */
+class MusicPlace(val root: String?) {
+    var folder by mutableStateOf(root)
+    var search by mutableStateOf<String?>(null)
+    val positions = HashMap<String, LazyListState>()
 }
 
 data class SearchSuggestions(
@@ -151,9 +165,21 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var gcsProject by mutableStateOf(prefs.gcsProject)
         private set
 
-    val routes = mutableStateListOf<Route>()
+    /** Images or Music; the app opens on the one used last. */
+    var musicOpen by mutableStateOf(prefs.musicOpen)
+        private set
+
+    // Each section keeps its own screens, so it is as it was left after a visit to the other one.
+    private val imageRoutes = mutableStateListOf<Route>()
+    private val musicRoutes = mutableStateListOf<Route>(Route.Music)
+    private val screens get() = if (musicOpen) musicRoutes else imageRoutes
+    val routes: List<Route> get() = screens
     val route: Route get() = routes.last()
-    var tab by mutableIntStateOf(0)
+
+    /** Photos, Albums or Search, inside Images. */
+    var tab by mutableIntStateOf(prefs.tab)
+        private set
+    private var lastPlace = MusicPlace(null)
 
     // Grid positions live here: screens leave composition while the viewer is open.
     val photosGrid = LazyGridState()
@@ -266,45 +292,72 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     init {
         when {
             demo -> {
-                routes += Route.Home
+                imageRoutes += Route.Home
                 loadLibrary(folder ?: DemoDrive.LIBRARY.also { folder = it }, force = false)
             }
             linkMode && folder != null -> {
-                routes += Route.Home
+                imageRoutes += Route.Home
                 loadLibrary(folder!!, force = false)
             }
-            prefs.account == null -> routes += Route.Welcome
+            prefs.account == null -> imageRoutes += Route.Welcome
             else -> {
-                routes += Route.Home
-                folder?.let { loadLibrary(it, force = false) } ?: routes.add(Route.Picker(firstRun = true))
+                imageRoutes += if (folder == null) Route.Picker(firstRun = true) else Route.Home
+                folder?.let { loadLibrary(it, force = false) }
                 viewModelScope.launch { onStartupAuth(services.auth.authorize()) }
             }
         }
-        if (prefs.musicOpen && prefs.musicFolder != null || services.musicInUse) routes += Route.Music
     }
 
     // ---- Navigation
 
+    fun openSection(music: Boolean) {
+        if (music == musicOpen) return
+        musicOpen = music
+        prefs.musicOpen = music
+        // Another music folder, or none: its covers leave the gallery, and the last one's come back.
+        if (!music && prefs.musicFolder?.id != coversOf) derive()
+    }
+
+    /** The button of the open section: closes an album or goes up to the music folder itself. */
+    fun toTop() {
+        while (back()) Unit
+        if (musicOpen) {
+            lastPlace.folder = lastPlace.root
+            lastPlace.search = null
+        }
+    }
+
+    /** A tap on the player's notification: to the music or the player, also out of a folder picker. */
+    fun openPlayer() {
+        openSection(music = true)
+        while (route != Route.NowPlaying && back()) Unit
+    }
+
+    fun openTab(i: Int) {
+        tab = i
+        prefs.tab = i
+    }
+
+    /** Where the music in [root] was left; another folder starts at its top. */
+    fun musicPlace(root: String?) = lastPlace.takeIf { it.root == root } ?: MusicPlace(root).also { lastPlace = it }
+
     fun push(route: Route) {
-        routes += route
-        if (route == Route.Music) prefs.musicOpen = true
+        // A second tap can come before the screen has changed.
+        if (route != this.route) screens += route
     }
 
     fun openMusicFolder(ref: FolderRef) {
-        if (route == Route.SharedLink || (route as? Route.Picker)?.music == true) back()
-        if (route != Route.Music) push(Route.Music)
+        // The picker or link screen it was chosen in is done.
+        while (back()) Unit
+        lastPlace = MusicPlace(null)
+        openSection(music = true)
         music.choose(ref)
     }
 
     /** Returns false when there is nothing to go back to. */
     fun back(): Boolean {
         if (routes.size <= 1) return false
-        if (route == Route.Music) {
-            prefs.musicOpen = false
-            // Another music folder, or none: its covers leave the gallery, and the last one's come back.
-            if (prefs.musicFolder?.id != coversOf) derive()
-        }
-        routes.removeAt(routes.lastIndex)
+        screens.removeAt(screens.lastIndex)
         return true
     }
 
@@ -360,7 +413,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Opens a Drive folder shared with "Anyone with the link", or a public bucket, without signing in. */
     fun openLink(input: String) {
-        val forMusic = routes.getOrNull(routes.lastIndex - 1) == Route.Music
+        val forMusic = musicOpen
         linkError = null
         val driveId = DriveLinks.folderId(input)
         val bucket = if (driveId == null) Gcs.parse(input) else null
@@ -378,7 +431,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     bucket!!.ref().also { services.gcs.folders(FolderLocation.Children(it)) }
                 }
                 if (forMusic) {
-                    if (route == Route.SharedLink && routes.getOrNull(routes.lastIndex - 1) == Route.Music) openMusicFolder(ref)
+                    if (route == Route.SharedLink && musicOpen) openMusicFolder(ref)
                     return@launch
                 }
                 if (demo) {
@@ -479,8 +532,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         prefs.account = email
         rememberAccess()
         resetLibrary()
-        routes.clear()
-        routes += Route.Welcome
+        imageRoutes.clear()
+        imageRoutes += Route.Welcome
         connect(access)
     }
 
@@ -511,7 +564,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 val signedIn = fetched.getOrNull() ?: step.user
                 if (signedIn == null && fetched.isFailure) return@launch
                 needsReconnect = false
-                if (Route.Music in routes && music.error != null) music.refresh()
+                if (musicOpen && music.error != null) music.refresh()
                 if (!demo && signedIn != null) {
                     user = signedIn
                     prefs.user = signedIn
@@ -525,17 +578,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     prefs.linkMode = false
                 }
                 when {
-                    // Sign-in from the music picker keeps that picker open. The gallery can be set up later.
-                    routes.first() == Route.Welcome && Route.Music in routes -> {
-                        routes[0] = Route.Home
-                        if (folder == null) routes.add(1, Route.Picker(firstRun = true))
-                    }
-                    // The first sign-in, from Welcome or a screen opened from it (the own-project setup).
-                    routes.first() is Route.Welcome -> {
-                        routes.clear()
-                        routes += Route.Home
+                    // The first sign-in, from Welcome, a screen opened from it (the own-project setup) or the music
+                    // picker, which stays open.
+                    imageRoutes.first() is Route.Welcome -> {
+                        imageRoutes.clear()
+                        imageRoutes += if (folder == null) Route.Picker(firstRun = true, cloudStorage = access == Access.Storage) else Route.Home
                         folder?.let { loadLibrary(it, force = true) }
-                            ?: routes.add(Route.Picker(firstRun = true, cloudStorage = access == Access.Storage))
                     }
                     access == null -> folder?.let { refresh() }
                     access == Access.Storage -> message = "Cloud Storage access allowed"
@@ -579,8 +627,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             resetLibrary()
             favorites = emptySet()
             archived = emptySet()
-            routes.clear()
-            routes += Route.Welcome
+            imageRoutes.clear()
+            imageRoutes += Route.Welcome
         }
     }
 
@@ -589,8 +637,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         prefs.demo = true
         user = DriveUser("Sample library", "Generated on this phone", null)
         prefs.user = user
-        routes.clear()
-        routes += Route.Home
+        openSection(music = false)
         openFolder(DemoDrive.LIBRARY)
     }
 
@@ -609,12 +656,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         index = null
         checkedAt = 0L
         derive()
-        while (routes.size > 1 && route !is Route.Home) routes.removeAt(routes.lastIndex)
-        if (route !is Route.Home) {
-            routes.clear()
-            routes += Route.Home
-        }
-        tab = 0
+        imageRoutes.clear()
+        imageRoutes += Route.Home
+        openTab(0)
         loadLibrary(ref, force = again, whole = again)
     }
 
@@ -850,7 +894,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         detailsJob?.cancel()
         detailsTotal = 0
         folder = null
+        prefs.folder = null
         recentFolders = emptyList()
+        prefs.recentFolders = recentFolders
         index = null
         checkedAt = 0L
         scanError = null

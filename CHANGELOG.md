@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0 (versionCode 13), 2 January 2027
+
+Two buttons at the bottom, **Images** and **Music**:
+
+- They stay in place in both sections, also inside an album or a music folder. With the phone turned they're at the side.
+  A photo, the player, Settings and the folder pickers still use the whole screen.
+- The app opens on the section used last, and Images on the tab used last. Back at the top of either section leaves the app.
+- Each section stays where it was left: the open album, the music folder, a music search and the scrolling. Tapping the
+  button of the open section goes to its top.
+- Photos, Albums and Search are tabs inside Images.
+
+Fixes:
+
+- The player's notification followed by the app icon no longer opens a second copy of the app.
+- After a look at the music, an open photo is the one you were at, not the one you started from.
+- Switching the Google account and closing the app before choosing a folder no longer shows the last account's photos.
+- A quick check for new songs no longer pushes the list down for a moment.
+
 ## 0.7.0 (versionCode 12), 1 January 2027
 
 The app is called **DriveViewer** now. Saved photos and videos go to Pictures/DriveViewer and Movies/DriveViewer; what was

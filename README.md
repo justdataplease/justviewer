@@ -16,6 +16,9 @@ Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 
 ## What it does
 
+Two buttons, **Images** and **Music**, stay at the bottom of the screen (at the side when the phone is turned). Each
+section stays where you left it, and the app opens on the one used last. Images holds Photos, Albums and Search.
+
 - **Timeline** of every photo and video in the chosen folder and its subfolders, newest first, with Today / Yesterday / day
   headers. Pinch to switch between 2, 3, 4, 6 and 9 columns (6 and 9 group by month).
 - **Fast scroll** thumb with a month label, **On this day** cards from earlier years, pull to refresh.
@@ -57,7 +60,7 @@ The library stays on the phone and opens from there. The first read lists the wh
 
 ## Music folders
 
-Open **Music folders** on the welcome screen or **Music** in the gallery. Choose **This device**, **Google Drive**,
+Tap **Music** at the bottom of the screen. Choose **This device**, **Google Drive**,
 **Cloud Storage** or **Shared link**. The device option uses Android's folder picker and needs no Google account.
 When browsing cloud folders from the gallery, **Use this folder for music** works directly from the picker.
 

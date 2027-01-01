@@ -391,7 +391,7 @@ fun WelcomeScreen(vm: AppViewModel) {
                 Text("Open Google Cloud Storage")
             }
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(onClick = { vm.push(Route.Music) }, shape = ControlShape, modifier = Modifier.fillMaxWidth().height(54.dp)) {
+            OutlinedButton(onClick = { vm.openSection(music = true) }, shape = ControlShape, modifier = Modifier.fillMaxWidth().height(54.dp)) {
                 Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text("Music folders")

@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -119,6 +118,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.justdataplease.justviewer.AppViewModel
+import com.justdataplease.justviewer.Route
 import com.justdataplease.justviewer.MediaImages
 import com.justdataplease.justviewer.data.DateSource
 import com.justdataplease.justviewer.data.Media
@@ -138,12 +138,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
-fun ViewerScreen(vm: AppViewModel, items: List<Media>, start: Int, slideshowAtStart: Boolean, onClose: (lastId: String?) -> Unit) {
+fun ViewerScreen(vm: AppViewModel, route: Route.Viewer, onClose: (lastId: String?) -> Unit) {
     val context = LocalContext.current
-    val pager = rememberPagerState(initialPage = start) { items.size }
-    var chrome by remember { mutableStateOf(!slideshowAtStart) }
+    val items = route.items
+    val pager = route.pager
+    var chrome by remember { mutableStateOf(!route.slideshow) }
     var zoomed by remember { mutableStateOf(false) }
-    var slideshow by remember { mutableStateOf(slideshowAtStart) }
+    var slideshow by remember { mutableStateOf(route.slideshow) }
     var dismiss by remember { mutableFloatStateOf(0f) }
     var showInfo by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }

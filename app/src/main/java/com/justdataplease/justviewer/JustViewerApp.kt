@@ -73,11 +73,8 @@ class Services(context: Context) {
     val driveApi = DriveApi(http) { auth.account }
     val gcs = GcsApi(http)
     val demo = DemoDrive()
-    private val musicState = lazy { MusicState(context.applicationContext, this) }
-    val music by musicState
-
-    /** A song is loaded in the player. Asking doesn't load the music side, so opening the gallery stays light. */
-    val musicInUse get() = musicState.isInitialized() && music.playback.current != null
+    /** Made by the first look at it, so opening the gallery stays light. */
+    val music by lazy { MusicState(context.applicationContext, this) }
 
     /** For players that bypass OkHttp (video frames); public buckets get no header. */
     fun storageHeaders(): Map<String, String> =

@@ -72,9 +72,15 @@ class Prefs(context: Context) {
         get() = sp.getString("music_folder", null)?.let { decodeFolder(JSONObject(it)) }
         set(value) = sp.edit { putString("music_folder", value?.let { encodeFolder(it).toString() }) }
 
+    /** The section used last, Music or Images. */
     var musicOpen: Boolean
         get() = sp.getBoolean("music_open", false)
         set(value) = sp.edit { putBoolean("music_open", value) }
+
+    /** The tab used last inside Images. */
+    var tab: Int
+        get() = sp.getInt("tab", 0)
+        set(value) = sp.edit { putInt("tab", value) }
 
     var readMusicDetails: Boolean
         get() = sp.getBoolean("music_details", true)

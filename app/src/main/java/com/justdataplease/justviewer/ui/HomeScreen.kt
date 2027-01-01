@@ -34,8 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
@@ -56,7 +56,6 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -70,9 +69,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -95,6 +100,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.justdataplease.justviewer.AlbumKey
@@ -115,32 +121,31 @@ fun HomeScreen(vm: AppViewModel) {
     }
     LaunchedEffect(vm.tab) { selection = emptySet() }
     BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
-    BackHandler(enabled = selection.isEmpty() && vm.tab != 0) { vm.tab = 0 }
+    BackHandler(enabled = selection.isEmpty() && vm.tab != 0) { vm.openTab(0) }
 
     Scaffold(
         topBar = {
-            if (selection.isNotEmpty()) SelectionBar(vm, tabItems, selection, inArchive = false) { selection = it }
-            else HomeTopBar(vm)
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                val colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer)
-                NavigationBarItem(
-                    selected = vm.tab == 0, onClick = { vm.tab = 0 }, colors = colors, label = { Text("Photos") },
-                    icon = { Icon(if (vm.tab == 0) Icons.Filled.PhotoLibrary else Icons.Outlined.PhotoLibrary, null) },
-                )
-                NavigationBarItem(
-                    selected = vm.tab == 1, onClick = { vm.tab = 1 }, colors = colors, label = { Text("Albums") },
-                    icon = { Icon(if (vm.tab == 1) Icons.Filled.PhotoAlbum else Icons.Outlined.PhotoAlbum, null) },
-                )
-                NavigationBarItem(
-                    selected = vm.tab == 2, onClick = { vm.tab = 2 }, colors = colors, label = { Text("Search") },
-                    icon = { Icon(if (vm.tab == 2) Icons.Filled.Search else Icons.Outlined.Search, null) },
-                )
-                NavigationBarItem(
-                    selected = false, onClick = { vm.push(Route.Music) }, colors = colors, label = { Text("Music") },
-                    icon = { Icon(Icons.Outlined.LibraryMusic, null) },
-                )
+            Column {
+                if (selection.isNotEmpty()) SelectionBar(vm, tabItems, selection, inArchive = false) { selection = it }
+                else HomeTopBar(vm)
+                PrimaryTabRow(
+                    selectedTabIndex = vm.tab,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = ColorSchemeAccent,
+                    indicator = {
+                        TabRowDefaults.PrimaryIndicator(
+                            Modifier.tabIndicatorOffset(vm.tab, matchContentSize = true), width = Dp.Unspecified, color = ColorSchemeAccent,
+                        )
+                    },
+                    divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) },
+                ) {
+                    listOf("Photos", "Albums", "Search").forEachIndexed { i, label ->
+                        Tab(
+                            selected = vm.tab == i, onClick = { vm.openTab(i) }, text = { Text(label) },
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         },
     ) { padding ->
@@ -151,6 +156,43 @@ fun HomeScreen(vm: AppViewModel) {
                 1 -> AlbumsTab(vm)
                 else -> SearchTab(vm, selection) { selection = it }
             }
+        }
+    }
+}
+
+private enum class Section(val music: Boolean, val filled: ImageVector, val outlined: ImageVector) {
+    Images(false, Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary),
+    Music(true, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic);
+
+    fun tap(vm: AppViewModel) = if (vm.musicOpen == music) vm.toTop() else vm.openSection(music)
+}
+
+/** The two sections; always there, whichever is open. */
+@Composable
+fun SectionBar(vm: AppViewModel) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Section.entries.forEach {
+            val open = vm.musicOpen == it.music
+            NavigationBarItem(
+                selected = open, onClick = { it.tap(vm) }, label = { Text(it.name) },
+                icon = { Icon(if (open) it.filled else it.outlined, null) },
+                colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
+            )
+        }
+    }
+}
+
+/** [SectionBar] for a low screen: at the side, so it doesn't take a third of the height. */
+@Composable
+fun SectionRail(vm: AppViewModel) {
+    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Section.entries.forEach {
+            val open = vm.musicOpen == it.music
+            NavigationRailItem(
+                selected = open, onClick = { it.tap(vm) }, label = { Text(it.name) },
+                icon = { Icon(if (open) it.filled else it.outlined, null) },
+                colors = NavigationRailItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
+            )
         }
     }
 }
