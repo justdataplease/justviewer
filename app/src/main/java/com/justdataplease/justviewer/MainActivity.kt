@@ -132,8 +132,8 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                     ) else LinearProgressIndicator(Modifier.fillMaxWidth(), color = ColorSchemeAccent)
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        if (total > 0) "${Formatter.formatShortFileSize(context, vm.transferDone)} of ${Formatter.formatShortFileSize(context, total)} from Google Drive"
-                        else "Downloading from Google Drive",
+                        if (total > 0) "${Formatter.formatShortFileSize(context, vm.transferDone)} of ${Formatter.formatShortFileSize(context, total)}"
+                        else "Downloading…",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }

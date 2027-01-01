@@ -3,7 +3,6 @@ package com.justdataplease.justviewer.music
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.net.ConnectivityManager
 import androidx.core.net.toUri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -12,11 +11,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.justdataplease.justviewer.Services
 import com.justdataplease.justviewer.data.FolderRef
+import com.justdataplease.justviewer.data.isDue
+import com.justdataplease.justviewer.data.maxAge
 import com.justdataplease.justviewer.drive.readable
+import com.justdataplease.justviewer.unmetered
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -42,15 +45,20 @@ class MusicState(private val context: Context, private val services: Services) {
     var error by mutableStateOf<String?>(null)
         private set
     private var scan: Job? = null
+    /** The music on screen with its newest check; [library] stays the same object while nothing changes. */
+    private var checked: MusicIndex? = null
+    private var tried = 0L
     private val tagReader = TagReader()
     private var cover: Job? = null
     private var cleanup: Job? = null
+    private val unsaved = HashMap<String, Tags>()
+    private var saving: Job? = null
 
     fun load() {
         val folder = root ?: return
         if (scanning) return
-        val index = library?.index
-        if (index == null || System.currentTimeMillis() - index.scannedAt > 3_600_000) read(folder, cached = true)
+        val index = checked
+        if (index == null || isDue(index.scannedAt, index.cursor, tried)) read(folder, cached = true)
     }
 
     fun refresh() { root?.let { read(it, cached = false) } }
@@ -77,36 +85,50 @@ class MusicState(private val context: Context, private val services: Services) {
             releaseTree(root)
             tags.clear()
             library = null
+            checked = null
         }
         root = folder
         services.prefs.musicFolder = folder
-        read(folder, cached = false)
+        read(folder, cached = false, whole = true)
     }
 
-    private fun read(folder: FolderRef, cached: Boolean) {
+    /** With [cached], what was read before is enough while it isn't old. Drive is only asked for changes, unless the [whole] folder is wanted. */
+    private fun read(folder: FolderRef, cached: Boolean, whole: Boolean = false) {
         scan?.cancel()
         scanning = true
         found = 0
         error = null
+        tried = System.currentTimeMillis()
         scan = scope.launch {
             try {
                 cleanup?.join()
-                val saved = if (cached) withContext(Dispatchers.IO) { store.load()?.takeIf { it.root.id == folder.id } } else null
-                if (saved != null) display(saved)
+                val known = checked?.takeIf { it.root.id == folder.id }
+                    ?: withContext(Dispatchers.IO) { store.load()?.takeIf { it.root.id == folder.id } }?.also { display(it) }
                 val local = folder.id.startsWith("content://")
-                if (saved == null || System.currentTimeMillis() - saved.scannedAt > 3_600_000) {
+                if (known == null || !cached || System.currentTimeMillis() - known.scannedAt > maxAge(known.cursor)) {
                     val progress = { count: Int -> if (root?.id == folder.id) found = count }
-                    val fresh = withContext(Dispatchers.IO) {
+                    val updated = if (whole || known?.cursor == null) null else withContext(Dispatchers.IO) { services.driveApi.updateMusic(known) }
+                    // As in the gallery: a place in Drive's changes that is of no use any more isn't asked about every minute.
+                    if (updated == null && !whole && known?.cursor != null) checked = known.copy(cursor = null)
+                    val fresh = updated ?: withContext(Dispatchers.IO) {
                         when {
                             local -> scanLocal(context.contentResolver, folder.id.toUri(), progress)
                             folder.isGcs -> services.gcs.scanMusic(folder, progress)
-                            else -> services.driveApi.scanMusic(folder, progress)
+                            else -> services.driveApi.scanMusic(folder, known, progress)
                         }
                     }
-                    display(fresh)
-                    root = fresh.root
-                    services.prefs.musicFolder = fresh.root
-                    withContext(Dispatchers.IO) { store.save(fresh) }
+                    val complete = fresh.scannedAt > 0
+                    val before = known?.scannedAt ?: 0L
+                    if (complete && before > 0 && fresh.root == known?.root && fresh.folders == known.folders && fresh.files == known.files) {
+                        checked = fresh
+                        withContext(NonCancellable + Dispatchers.IO) { store.saveCheck(fresh) }
+                    } else if (complete || before == 0L) { // One read in full isn't replaced by one that Drive only answered in part.
+                        display(fresh)
+                        root = fresh.root
+                        services.prefs.musicFolder = fresh.root
+                        withContext(NonCancellable + Dispatchers.IO) { store.save(fresh) }
+                    }
+                    if (!complete) error = "Google Drive couldn't read some folders. Retry later."
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -122,11 +144,13 @@ class MusicState(private val context: Context, private val services: Services) {
 
     private suspend fun display(index: MusicIndex) {
         val cached = withContext(Dispatchers.IO) { store.readTags(index) }
-        tags.putAll(cached)
+        // Tags in memory are newer: some may still be waiting to be saved.
+        tags.putAll(cached - tags.keys)
         val snapshot = tags.toMap()
         val built = withContext(Dispatchers.Default) { MusicLibrary(index, snapshot) }
         val saved = withContext(Dispatchers.IO) { store.loadQueue(built) }
         library = built
+        checked = index
         playback.restore(saved)
     }
 
@@ -144,9 +168,8 @@ class MusicState(private val context: Context, private val services: Services) {
         if (!local && (!details || song.file.size <= 0)) return
         // Avoid starting requests for rows that only flash past during a fling.
         if (!local) delay(250)
-        val network = context.getSystemService(ConnectivityManager::class.java)
         val value = tagReader.read { active ->
-            fun allowed() = active() && current === library && (local || details && network?.isActiveNetworkMetered == false)
+            fun allowed() = active() && current === library && (local || details && context.unmetered)
             if (allowed()) playback.sources.readTags(context, song, ::allowed) else null
         } ?: return
         // Never overwrite tags that playback has supplied in the meantime.
@@ -156,7 +179,13 @@ class MusicState(private val context: Context, private val services: Services) {
     fun rememberTags(values: Map<String, Tags>) {
         if (values.isEmpty()) return
         tags.putAll(values)
-        store.update(values)
+        // Every write holds the tags of all tracks, so those read within a few seconds are saved together.
+        unsaved += values
+        if (saving?.isActive != true) saving = scope.launch {
+            delay(5_000)
+            store.update(unsaved)
+            unsaved.clear()
+        }
     }
 
     fun keepCover(key: String, bytes: ByteArray) {
@@ -172,6 +201,8 @@ class MusicState(private val context: Context, private val services: Services) {
         previous?.cancel()
         val previousCover = cover
         previousCover?.cancel()
+        saving?.cancel()
+        unsaved.clear()
         scanning = false
         playback.stop()
         releaseTree(root)
@@ -179,6 +210,7 @@ class MusicState(private val context: Context, private val services: Services) {
         services.prefs.musicFolder = null
         tags.clear()
         library = null
+        checked = null
         error = null
         val pending = cleanup
         cleanup = scope.launch(Dispatchers.IO) {

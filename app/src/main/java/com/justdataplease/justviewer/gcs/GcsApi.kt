@@ -11,9 +11,9 @@ import com.justdataplease.justviewer.drive.FolderLocation
 import com.justdataplease.justviewer.drive.FolderPreview
 import com.justdataplease.justviewer.drive.MediaSource
 import com.justdataplease.justviewer.drive.await
+import com.justdataplease.justviewer.drive.download
 import com.justdataplease.justviewer.drive.retrying
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -137,25 +137,8 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
 
     override suspend fun contentSearch(text: String, root: FolderRef): Set<String> = emptySet()
 
-    override suspend fun download(item: Media, out: OutputStream, onBytes: (Long) -> Unit) {
-        val response = http.newCall(Request.Builder().url(mediaUrl(item)).build()).await()
-        response.use {
-            if (!it.isSuccessful) throw DriveException(it.code, Gcs.errorMessage(it.code, it.body?.string()))
-            withContext(Dispatchers.IO) {
-                val input = it.body!!.byteStream()
-                val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    ensureActive()
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    out.write(buffer, 0, read)
-                    total += read
-                    onBytes(total)
-                }
-            }
-        }
-    }
+    override suspend fun download(item: Media, out: OutputStream, onBytes: (Long) -> Unit) =
+        http.download(mediaUrl(item), out, Gcs::errorMessage, onBytes)
 
     override fun mediaUrl(item: Media): String = mediaUrl(item.id)
 
@@ -179,10 +162,7 @@ class GcsApi(private val http: OkHttpClient) : MediaSource {
     /** The whole object, or null when it is bigger than [maxBytes]. */
     suspend fun bytes(item: Media, maxBytes: Long = MAX_FULL_BYTES): ByteArray? {
         if (item.size > maxBytes) return null
-        return http.newCall(Request.Builder().url(mediaUrl(item)).build()).await().use { r ->
-            if (!r.isSuccessful) return null
-            withContext(Dispatchers.IO) { r.body?.byteStream()?.let { readUpTo(it, maxBytes.toInt()) } }
-        }
+        return ByteArrayOutputStream(item.size.toInt().coerceAtLeast(32)).also { download(item, it) {} }.toByteArray()
     }
 
     private fun readUpTo(input: java.io.InputStream, limit: Int): ByteArray {

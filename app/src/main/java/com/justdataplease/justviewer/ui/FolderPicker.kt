@@ -89,6 +89,8 @@ import androidx.compose.ui.text.style.TextAlign
 import com.justdataplease.justviewer.drive.Access
 import com.justdataplease.justviewer.gcs.Gcs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class Source(val label: String, val icon: ImageVector) {
     Recent("Recent", Icons.Outlined.History),
@@ -113,13 +115,14 @@ private sealed interface Listing {
 @Composable
 fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolean, music: Boolean, onBack: () -> Unit) {
     val open = if (music) vm::openMusicFolder else vm::openFolder
-    val recents = vm.recentFolders
+    // Recent folders belong to the gallery.
+    val recents = if (music) emptyList() else vm.recentFolders
     val driveReady = vm.driveAllowed || vm.demo
     var source by remember {
         mutableStateOf(
             when {
                 cloudStorage -> Source.Cloud
-                recents.isNotEmpty() && !firstRun && !music -> Source.Recent
+                recents.isNotEmpty() && !firstRun -> Source.Recent
                 !driveReady && vm.storageAllowed -> Source.Cloud
                 else -> Source.MyDrive
             },
@@ -134,6 +137,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
     var reload by remember { mutableIntStateOf(0) }
     // Lists already read while the picker is open, so going back is instant; failures are never kept.
     val cache = remember { HashMap<FolderLocation, List<FolderRef>>() }
+    val previews = remember { HashMap<String, FolderPreview>() }
     val current = path.lastOrNull()
     val recentTop = source == Source.Recent && current == null && submitted.isBlank()
 
@@ -180,7 +184,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
             }
             Listing.Ready(
                 if (location == null) recents
-                else cache[location] ?: vm.sourceOf(location).folders(location).also { cache[location] = it },
+                else cache[location] ?: withContext(Dispatchers.IO) { vm.sourceOf(location).folders(location) }.also { cache[location] = it },
             )
         } catch (e: CancellationException) {
             throw e
@@ -188,7 +192,8 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
             Listing.Failed(e.readable("Couldn't open this folder."))
         }
         if (!music && current != null && !current.isProject && submitted.isBlank()) {
-            preview = runCatching { vm.sourceOf(current).preview(current) }.getOrNull()
+            preview = previews[current.id]
+                ?: runCatching { withContext(Dispatchers.IO) { vm.sourceOf(current).preview(current) } }.getOrNull()?.also { previews[current.id] = it }
         }
     }
 
@@ -222,7 +227,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                     } else Column {
                         Text(if (music) "Music folder" else "Choose a folder", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            if (music) "Browse folders and tap a track to play" else "Open the gallery or browse music here",
+                            if (music) "Pick the folder that holds your music" else "Open the gallery or browse music here",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -267,7 +272,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!searching) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Source.entries.filter { it != Source.Recent || vm.recentFolders.isNotEmpty() }.forEach { s ->
+                    Source.entries.filter { it != Source.Recent || recents.isNotEmpty() }.forEach { s ->
                         FilterChip(
                             selected = source == s && (path.size <= 1 || s == Source.Cloud),
                             onClick = {
@@ -284,6 +289,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
             if (source == Source.Cloud && current == null && !searching) {
                 CloudHome(
                     vm = vm,
+                    recents = recents.filter { it.isGcs },
                     projects = listing,
                     onOpen = open,
                     onPath = { p ->
@@ -320,7 +326,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                     }
                 }
                 // The recent list is read live so removing a folder shows at once.
-                is Listing.Ready -> if (recentTop && vm.recentFolders.isEmpty() || !recentTop && l.folders.isEmpty()) {
+                is Listing.Ready -> if (recentTop && recents.isEmpty() || !recentTop && l.folders.isEmpty()) {
                     Text(
                         when {
                             submitted.isNotBlank() -> "No folders named like “$submitted”."
@@ -334,7 +340,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
                         modifier = Modifier.padding(24.dp),
                     )
                 } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    items(if (recentTop) vm.recentFolders else l.folders, key = { it.id }) { f ->
+                    items(if (recentTop) recents else l.folders, key = { it.id }) { f ->
                         val icon = when {
                             f.isGcs && (current == null || current.isProject) -> Icons.Outlined.Cloud
                             source == Source.Drives && current == null -> Icons.Outlined.Storage
@@ -371,6 +377,7 @@ fun FolderPickerScreen(vm: AppViewModel, firstRun: Boolean, cloudStorage: Boolea
 @Composable
 private fun CloudHome(
     vm: AppViewModel,
+    recents: List<FolderRef>,
     projects: Listing,
     onOpen: (FolderRef) -> Unit,
     onPath: (Gcs.Path) -> Unit,
@@ -379,7 +386,6 @@ private fun CloudHome(
 ) {
     val signedIn = vm.storageAllowed || vm.demo
     val listable = vm.projectsAllowed || vm.demo
-    val recents = vm.recentFolders.filter { it.isGcs }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
         item {
             GoField(
@@ -395,7 +401,7 @@ private fun CloudHome(
             AccessCard(
                 vm,
                 title = "See your projects and buckets",
-                text = "Allow read-only Cloud Storage access for your Google account. JustPhotoViewer never changes your files.",
+                text = "Allow read-only Cloud Storage access for your Google account. DriveViewer never changes your files.",
                 action = "Allow Cloud Storage",
             )
         } else {
@@ -404,7 +410,7 @@ private fun CloudHome(
                 AccessCard(
                     vm,
                     title = "List your projects",
-                    text = "Allow JustPhotoViewer to see your Google Cloud project names, or enter a project ID below.",
+                    text = "Allow DriveViewer to see your Google Cloud project names, or enter a project ID below.",
                     action = "Show my projects",
                 )
             }
@@ -538,7 +544,7 @@ private fun Note(text: String, action: String? = null, onAction: () -> Unit = {}
 private fun ConnectDrive(vm: AppViewModel) {
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            "Connect Google Drive to browse your Drive folders. JustPhotoViewer only reads them.",
+            "Connect Google Drive to browse your Drive folders. DriveViewer only reads them.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

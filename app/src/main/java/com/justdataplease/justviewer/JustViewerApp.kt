@@ -2,6 +2,7 @@ package com.justdataplease.justviewer
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
@@ -18,6 +19,8 @@ import com.justdataplease.justviewer.drive.ApiKeyInterceptor
 import com.justdataplease.justviewer.drive.AuthInterceptor
 import com.justdataplease.justviewer.drive.DriveApi
 import com.justdataplease.justviewer.drive.DriveAuth
+import com.justdataplease.justviewer.drive.DriveThumb
+import com.justdataplease.justviewer.drive.FreshThumbnails
 import com.justdataplease.justviewer.gcs.GcsApi
 import com.justdataplease.justviewer.gcs.GcsThumb
 import com.justdataplease.justviewer.gcs.GcsThumbs
@@ -60,21 +63,29 @@ class Services(context: Context) {
         projects = prefs.projectsAllowed
     }
     val http: OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(FreshThumbnails())
         .addInterceptor(AuthInterceptor(auth))
         // Shared Drive links without a sign-in go out with the app's restricted API key instead.
         .addInterceptor(ApiKeyInterceptor(context, BuildConfig.DRIVE_API_KEY) { auth.drive })
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
-    val driveApi = DriveApi(http)
+    val driveApi = DriveApi(http) { auth.account }
     val gcs = GcsApi(http)
     val demo = DemoDrive()
-    val music by lazy { MusicState(context.applicationContext, this) }
+    private val musicState = lazy { MusicState(context.applicationContext, this) }
+    val music by musicState
+
+    /** A song is loaded in the player. Asking doesn't load the music side, so opening the gallery stays light. */
+    val musicInUse get() = musicState.isInitialized() && music.playback.current != null
 
     /** For players that bypass OkHttp (video frames); public buckets get no header. */
     fun storageHeaders(): Map<String, String> =
         if (auth.storage) auth.currentToken()?.let { mapOf("Authorization" to "Bearer $it") }.orEmpty() else emptyMap()
 }
+
+/** Wi-Fi or another connection that isn't counted; asked again before every extra read, as people leave the house. */
+val Context.unmetered: Boolean get() = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false
 
 val Context.services: Services get() = (applicationContext as JustViewerApp).services
 
@@ -84,7 +95,7 @@ object MediaImages {
     @Volatile var gridPx = 384
 
     fun thumbKey(item: Media, px: Int) = "t:${item.id}:${item.modifiedAt}:$px"
-    private fun originalKey(item: Media) = "o:${item.id}:${item.modifiedAt}"
+    fun originalKey(item: Media) = "o:${item.id}:${item.modifiedAt}"
 
     fun thumb(context: Context, item: Media, px: Int): ImageRequest {
         val key = thumbKey(item, px)
@@ -100,7 +111,8 @@ object MediaImages {
             .data(data)
             .size(px)
             .memoryCacheKey(key)
-            .apply { if (!item.isGcs) diskCacheKey(key) }
+            .apply { if (!item.isGcs) diskCacheKey(if (link == null) originalKey(item) else key) }
+            .tag(DriveThumb::class.java, link?.let { DriveThumb(it, item.id, px) })
             .build()
     }
 
@@ -112,14 +124,17 @@ object MediaImages {
             item.isGif -> null
             item.isGcs -> context.services.gcs.mediaUrl(item)
             link != null -> Thumbs.sized(link, px)
-            else -> null
+            item.isVideo -> null
+            else -> context.services.driveApi.mediaUrl(item)
         }
         return ImageRequest.Builder(context)
             .data(data)
             .size(px)
             .memoryCacheKey(key)
-            // Cloud Storage has no sized copies: the original is downloaded once and shared with deep zoom.
-            .diskCacheKey(if (item.isGcs) originalKey(item) else key)
+            // Cloud Storage has no sized copies, nor has Drive right after an upload: the original is downloaded once
+            // and shared with deep zoom.
+            .diskCacheKey(if (item.isGcs || link == null) originalKey(item) else key)
+            .tag(DriveThumb::class.java, link?.let { DriveThumb(it, item.id, px) })
             .placeholderMemoryCacheKey(thumbKey(item, placeholderPx))
             .crossfade(false)
             .build()

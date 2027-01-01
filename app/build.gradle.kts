@@ -27,8 +27,8 @@ android {
         applicationId = "com.justdataplease.justviewer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.6.1"
+        versionCode = 12
+        versionName = "0.7.0"
         buildConfigField("String", "DRIVE_API_KEY", "\"$driveApiKey\"")
     }
 

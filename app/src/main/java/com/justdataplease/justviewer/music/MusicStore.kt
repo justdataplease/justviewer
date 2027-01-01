@@ -3,8 +3,11 @@ package com.justdataplease.justviewer.music
 import android.content.Context
 import android.util.AtomicFile
 import androidx.core.content.edit
+import androidx.core.util.readText
+import androidx.core.util.writeText
 import com.justdataplease.justviewer.data.DriveFolder
 import com.justdataplease.justviewer.data.FolderRef
+import com.justdataplease.justviewer.data.LastCheck
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -12,6 +15,7 @@ import java.io.File
 /** The music root and tags are independent of the gallery and its subfolder switch. */
 class MusicStore(context: Context) {
     private val saved = AtomicFile(File(context.filesDir, "music.json"))
+    private val lastCheck = LastCheck(File(context.filesDir, "music.check"))
     private val tags = context.getSharedPreferences("song_tags", Context.MODE_PRIVATE)
     private val order = context.getSharedPreferences("music_queue", Context.MODE_PRIVATE)
     private val cursor = context.getSharedPreferences("music_position", Context.MODE_PRIVATE)
@@ -35,17 +39,22 @@ class MusicStore(context: Context) {
         cursor.edit { clear() }
     }
 
-    @Synchronized fun load(): MusicIndex? = runCatching { MusicCodec.decode(saved.readFully().toString(Charsets.UTF_8)) }.getOrNull()
+    @Synchronized fun load(): MusicIndex? {
+        val index = runCatching { MusicCodec.decode(saved.readText()) }.getOrNull() ?: return null
+        val (at, cursor) = lastCheck.since(index.scannedAt) ?: return index
+        return index.copy(scannedAt = at, cursor = cursor)
+    }
+
+    /** See [com.justdataplease.justviewer.data.IndexStore]. */
+    private var unwritten = false
+
+    /** For a check that found the music as it was. */
+    @Synchronized fun saveCheck(index: MusicIndex) = if (unwritten) save(index) else lastCheck.save(index.scannedAt, index.cursor)
 
     @Synchronized fun save(index: MusicIndex) {
-        val out = saved.startWrite()
-        try {
-            out.write(MusicCodec.encode(index).toByteArray())
-            saved.finishWrite(out)
-        } catch (e: Exception) {
-            saved.failWrite(out)
-            throw e
-        }
+        unwritten = true
+        saved.writeText(MusicCodec.encode(index))
+        unwritten = false
     }
 
     fun readTags(index: MusicIndex): Map<String, Tags> = buildMap {
@@ -61,6 +70,7 @@ class MusicStore(context: Context) {
 
     @Synchronized fun clear() {
         saved.delete()
+        lastCheck.delete()
         tags.edit { clear() }
     }
 }
@@ -81,7 +91,7 @@ data class SavedQueue(val songs: List<Song>, val index: Int, val position: Long)
 object MusicCodec {
     fun encode(index: MusicIndex) = JSONObject().apply {
         put("id", index.root.id).put("name", index.root.name).putOpt("drive", index.root.driveId)
-        put("at", index.scannedAt)
+        put("at", index.scannedAt).putOpt("cursor", index.cursor)
         put("folders", JSONArray().apply {
             index.folders.values.forEach { put(JSONObject().put("id", it.id).put("n", it.name).putOpt("p", it.parentId)) }
         })
@@ -103,7 +113,7 @@ object MusicCodec {
             val f = files.getJSONObject(it)
             MusicFile(f.getString("id"), f.getString("n"), f.getString("p"), f.getString("v"),
                 MusicFile.Kind.valueOf(f.getString("kind")), f.optLong("size"))
-        }, json.getLong("at"))
+        }, json.getLong("at"), json.optString("cursor").ifEmpty { null })
     }
 
     fun encode(t: Tags): JSONObject = JSONObject().putOpt("title", t.title).putOpt("artist", t.artist)

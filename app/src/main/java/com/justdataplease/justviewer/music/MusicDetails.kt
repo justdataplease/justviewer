@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
 import com.justdataplease.justviewer.gcs.Previews
+import com.justdataplease.justviewer.gcs.put
 import java.io.DataInputStream
 import java.io.IOException
 
@@ -32,8 +33,37 @@ internal class TagPages(private val length: Long, private val fetch: (Long, Int)
         return count
     }
 
-    private companion object { const val BLOCK = 64L * 1024 }
+    companion object {
+        private const val BLOCK = 64L * 1024
+        const val BUDGET = 4 * BLOCK
+    }
 }
+
+/**
+ * Android reads all of a FLAC's metadata before it gives any tag, and the cover in it is usually bigger than the
+ * budget. When the tags come first, marks the block before the one that is too big as the last, so they can be read.
+ */
+internal fun endBeforePicture(head: ByteArray, budget: Long = TagPages.BUDGET) {
+    fun byte(i: Int) = head[i].toInt() and 0xff
+    if (head.size < 4 || String(head, 0, 4, Charsets.ISO_8859_1) != "fLaC") return
+    var previous = -1
+    var tags = false
+    var at = 4
+    while (at + 4 <= head.size) {
+        val end = at + 4L + (byte(at + 1) shl 16) + (byte(at + 2) shl 8) + byte(at + 3)
+        if (end > budget) {
+            if (tags) head[previous] = (byte(previous) or LAST).toByte()
+            return
+        }
+        if (byte(at) and LAST != 0 || end > head.size) return
+        if (byte(at) == TAGS) tags = true
+        previous = at
+        at = end.toInt()
+    }
+}
+
+private const val TAGS = 4
+private const val LAST = 0x80
 
 private class CloudAudio(
     private val file: MusicFile, sources: MusicSources, allowed: () -> Boolean,
@@ -43,7 +73,7 @@ private class CloudAudio(
         val spec = DataSpec.Builder().setUri(sources.url(file)).setKey(file.key)
             .setPosition(position).setLength(size.toLong()).build()
         DataInputStream(DataSourceInputStream(sources.tagFactory.createDataSource(), spec)).use { input ->
-            ByteArray(size).also { input.readFully(it) }
+            ByteArray(size).also { input.readFully(it) }.also { if (position == 0L) endBeforePicture(it) }
         }
     }
 
@@ -76,15 +106,7 @@ fun MusicSources.readTags(context: Context, song: Song, allowed: () -> Boolean):
 fun MusicSources.saveEmbeddedCover(key: String, data: ByteArray): Boolean {
     val cache = images.diskCache ?: return false
     val jpeg = Previews.shrink(data, 640) ?: return false
-    val editor = cache.openEditor("music-art:$key") ?: return false
-    return try {
-        cache.fileSystem.write(editor.data) { write(jpeg) }
-        editor.commit()
-        true
-    } catch (_: IOException) {
-        editor.abort()
-        false
-    }
+    return cache.put("music-art:$key", jpeg)
 }
 
 fun MusicSources.readEmbeddedCover(key: String): ByteArray? = runCatching {

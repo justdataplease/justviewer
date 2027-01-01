@@ -168,7 +168,7 @@ private fun HomeTopBar(vm: AppViewModel) {
                 Box {
                     Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable { menu = true }.padding(horizontal = 4.dp, vertical = 2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(folder?.name ?: "JustPhotoViewer", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Text(folder?.name ?: "DriveViewer", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Outlined.ArrowDropDown, "Switch folder")
                         }
                         Text(librarySummary(vm), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -236,7 +236,7 @@ private fun librarySummary(vm: AppViewModel): String {
 private fun StatusBanner(vm: AppViewModel) {
     when {
         vm.needsReconnect -> Banner(
-            "Reconnect Google Drive to see new photos.", "Reconnect", vm::reconnect,
+            "Reconnect your Google account to see new photos.", "Reconnect", vm::reconnect,
             MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer,
         )
         vm.scanError != null && vm.index != null -> Banner(
@@ -381,7 +381,7 @@ private fun AlbumsTab(vm: AppViewModel) {
 
 @Composable
 private fun AlbumCard(album: Album, context: android.content.Context, onClick: () -> Unit) {
-    val request = remember(album.cover.id) { MediaImages.thumb(context, album.cover, 512) }
+    val request = remember(album.cover) { MediaImages.thumb(context, album.cover, 512) }
     Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
         AsyncImage(
             request, album.title, contentScale = ContentScale.Crop,
@@ -465,7 +465,7 @@ private fun Suggestions(vm: AppViewModel) {
         if (s.cameras.isNotEmpty()) SuggestionGroup("Cameras", s.cameras.map { it to it }) { vm.search(it) }
         if (s.albums.isNotEmpty()) SuggestionGroup("Albums", s.albums.map { it to it }) { vm.search(it) }
         Spacer(Modifier.height(12.dp))
-        Text(
+        if (!vm.demo && !vm.linkMode && vm.folder?.isGcs == false) Text(
             "Search also asks Google Drive, which finds words inside photos and descriptions.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -512,8 +512,8 @@ fun AlbumScreen(vm: AppViewModel, route: Route.AlbumView) {
         Box(Modifier.fillMaxSize().padding(padding)) {
             if (items.isEmpty()) {
                 val (title, body) = when (key) {
-                    AlbumKey.Favorites -> "No favorites yet" to "Tap the heart on a photo to keep it here. Favorites stay on this phone; Drive isn't changed."
-                    AlbumKey.Archive -> "Nothing archived" to "Archived photos leave the Photos tab but stay in their albums and in Google Drive."
+                    AlbumKey.Favorites -> "No favorites yet" to "Tap the heart on a photo to keep it here. Favorites stay on this phone; your files aren't changed."
+                    AlbumKey.Archive -> "Nothing archived" to "Archived photos leave the Photos tab but stay in their albums. Your files aren't moved."
                     AlbumKey.Videos -> "No videos" to "Videos in this folder will appear here."
                     AlbumKey.Screenshots -> "No screenshots" to "Files named like screenshots appear here."
                     is AlbumKey.Folder -> "Empty album" to "This folder has no photos or videos left."

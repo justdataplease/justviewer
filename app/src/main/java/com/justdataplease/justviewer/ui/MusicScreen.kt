@@ -30,6 +30,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.justdataplease.justviewer.AppViewModel
@@ -57,7 +59,7 @@ fun MusicScreen(vm: AppViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) music.selectTree(uri)
     }
-    LaunchedEffect(Unit) { music.load() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { music.load() }
     fun back() {
         when {
             expanded -> expanded = false
@@ -69,7 +71,7 @@ fun MusicScreen(vm: AppViewModel) {
     BackHandler { back() }
     val song = music.playback.current
     if (expanded && song != null) {
-        NowPlaying(music, song) { expanded = false }
+        NowPlaying(music, song, vm.showLyrics) { expanded = false }
         return
     }
 
@@ -121,7 +123,10 @@ fun MusicScreen(vm: AppViewModel) {
             music.error?.let {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                    if (root != null) TextButton(onClick = music::refresh) { Text("Retry") }
+                    if (root != null) {
+                        if (!root.id.startsWith("content://") && vm.signInExpired) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
+                        else TextButton(onClick = music::refresh) { Text("Retry") }
+                    }
                 }
             }
             if (root == null) {
@@ -168,6 +173,8 @@ fun MusicScreen(vm: AppViewModel) {
                     Switch(checked = music.details, onCheckedChange = music::changeDetails)
                 }
             }
+            // Also in Settings, which people who only play music never see.
+            LyricsSwitch(vm)
             TextButton(onClick = { choose = false; forget = true }) { Text("Forget folder and clear music cache") }
             Spacer(Modifier.height(12.dp))
         }

@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.7.0 (versionCode 12), 1 January 2027
+
+The app is called **DriveViewer** now. Saved photos and videos go to Pictures/DriveViewer and Movies/DriveViewer; what was
+saved before stays where it is. Package, folder and repository keep `justviewer`.
+
+Only the changes are loaded:
+
+- After the first read, a check of your own Drive folders and shared drives asks Google only for what changed: one small
+  request when there is nothing new, instead of listing the whole folder. This goes for photos and music.
+- New photos and songs show up sooner: the check runs on opening the app or coming back to it, at most once a minute.
+- When such a check finds nothing new, nothing is redrawn or saved again. Starring or sharing a song no longer loads it again.
+
+Lyrics:
+
+- Now playing opens with the lyrics when a track has them, and the button at the top switches to the cover. Settings has
+  a switch, **Always show lyrics**: turned off, the player opens with the cover.
+- Timed lyrics keep the screen on while the song plays. Scrolling to read ahead holds the page for ten seconds.
+- Plain lyrics keep the gaps between verses. Lyrics added next to a playing track appear after a refresh.
+
+Photos and music kept apart:
+
+- Album covers in the music folder (`cover.jpg`, `folder.png` or named after the folder) no longer fill Photos, Albums and
+  On this day when that folder is inside the gallery's.
+- The music folder picker doesn't list the gallery's recent folders, and switching the Google account keeps music on the device.
+- A music folder that Drive can't read in part shows the rest, as the gallery does.
+
+Music:
+
+- Playlist folders keep their own order. Track numbers from tags count only when the whole folder is one album.
+- FLAC files in Drive and Cloud Storage show their title, artist and length without being played first.
+- A cover shared by an album is loaded once, tags are saved together, and playing from the device no longer keeps the Wi-Fi awake.
+
+Photos:
+
+- Grey thumbnails and black pages after a few hours are gone: a thumbnail link that ran out is replaced for that picture.
+- Shared links, folders that others shared and Cloud Storage are checked again on coming back to the app after an hour.
+- Opening another folder stops the read of the one before and keeps what it found. Photo details already read stay.
+- Photo details stop at once when the phone leaves Wi-Fi.
+- Videos pause when the app is left. The screen stays on during a slideshow or a video.
+- Big libraries need less memory and fewer writes. Sharing a photo already opened in full doesn't download it again.
+- 75 unit tests (22 new).
+
 ## 0.6.1 (versionCode 11), 29 December 2026
 
 - Open music folders one level at a time. Tap a track to play files in that folder, or use Play all and Shuffle to include subfolders.

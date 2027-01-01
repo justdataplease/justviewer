@@ -64,15 +64,47 @@ class MusicLibraryTest {
         assertNull(library.playlist("other").first().cover)
     }
 
+    @Test fun playlistFolderKeepsItsOwnOrderOnceTagsAreKnown() {
+        val names = listOf("001 - A.mp3", "002 - B.mp3", "003 - C.mp3")
+        val mix = MusicIndex(root, folders, names.map { file("one", it) }, 123)
+        fun order(vararg tags: Tags) =
+            MusicLibrary(mix, mix.files.map { it.key }.zip(tags).toMap()).playlist("one").map { it.file.name }
+        // Each track has its number on its own album; on one album the tags decide.
+        assertEquals(names, order(Tags(album = "X", track = 9), Tags(album = "Y", track = 4, disc = 2), Tags(album = "Z", track = 1)))
+        assertEquals(names.reversed(), order(Tags(album = "X", track = 3), Tags(album = "X", track = 2), Tags(album = "X", track = 1)))
+        // Only the first tracks of a second disc read so far: the rest don't jump ahead of them.
+        assertEquals(names, order(Tags(album = "X", track = 1, disc = 2)))
+    }
+
+    @Test fun flacTagsAreReadWithoutTheirLargeCover() {
+        fun block(type: Int, size: Int, last: Boolean = false) =
+            byteArrayOf((type or if (last) 0x80 else 0).toByte(), (size shr 16).toByte(), (size shr 8).toByte(), size.toByte())
+        fun flac(vararg parts: ByteArray) = parts.fold("fLaC".toByteArray()) { all, part -> all + part }
+        val info = block(0, 34) + ByteArray(34)
+        val comment = block(4, 200) + ByteArray(200)
+        val head = flac(info, comment, block(6, 900_000, last = true), ByteArray(5_000))
+        val expected = head.copyOf().also { it[4 + 38] = 0x84.toByte() }
+        assertArrayEquals(expected, head.copyOf().also { endBeforePicture(it) })
+        val padded = flac(info, comment, block(1, 900_000), ByteArray(5_000))
+        assertArrayEquals(padded.copyOf().also { it[4 + 38] = 0x84.toByte() }, padded.copyOf().also { endBeforePicture(it) })
+        // A cover within the budget is kept; without tags before it, or in another format, nothing changes.
+        for (same in listOf(
+            flac(info, block(3, 18) + ByteArray(18), block(6, 900_000), ByteArray(99)),
+            flac(info, comment, block(6, 9_000, last = true), ByteArray(9_000)), flac(info, block(6, 900_000), ByteArray(99)),
+            flac(info, block(4, 200, last = true), ByteArray(300)), "ID3".toByteArray() + ByteArray(50), ByteArray(0),
+        )) assertArrayEquals(same, same.copyOf().also { endBeforePicture(it) })
+    }
+
     @Test fun restoreMetadataAndInvalidateChangedFiles() {
         val saved = MusicCodec.decode(MusicCodec.encode(index))
         assertEquals(index, saved)
         val tags = Tags("Title", "Artist", "Album", 89500, 1, 1, embeddedCover = true)
         assertEquals(tags, MusicCodec.tags(JSONObject(MusicCodec.encode(tags).toString())))
         val last = file("one", "10. Finale.ogg")
-        assertEquals(last, MusicLibrary(saved, mapOf(last.key to tags)).playlist("one").first().file)
+        val other = file("one", "2. Song.flac").key to tags.copy(track = 2)
+        assertEquals(last, MusicLibrary(saved, mapOf(last.key to tags, other)).playlist("one").first().file)
         assertNotEquals(last.key, last.copy(version = "8").key)
-        assertNotEquals(last, MusicLibrary(saved, mapOf(last.copy(version = "8").key to tags)).playlist("one").first().file)
+        assertNotEquals(last, MusicLibrary(saved, mapOf(last.copy(version = "8").key to tags, other)).playlist("one").first().file)
     }
 
     @Test fun resumeQueueKeepsOrderAndOnlySeeksWhenTheSameFileIsPresent() {
@@ -129,5 +161,12 @@ class MusicLibraryTest {
         assertEquals(1, Lyrics.active(srt, 7000))
         assertEquals(LyricLine(1250, 5040, "Test"), Lyrics.parse("WEBVTT\n\n00:01.250 --> 00:05.040 align:start\nTest").single())
         assertEquals(-1, Lyrics.active(Lyrics.parse("Plain\ntext"), 5000))
+    }
+
+    @Test fun plainLyricsKeepTheGapsBetweenVerses() {
+        val plain = Lyrics.parse("\uFEFF\r\nOne\r\n two \r\n\r\nThree\r\n\r\n")
+        assertEquals(listOf("One", "two", "", "Three"), plain.map { it.text })
+        assertTrue(plain.all { it.start == null })
+        assertTrue(Lyrics.parse(" \r\n\r\n").isEmpty())
     }
 }

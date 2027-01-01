@@ -35,7 +35,8 @@ object Lyrics {
             }
         }
         return if (result.isNotEmpty()) result.sortedBy { it.start }
-        else lines.filter { it.isNotBlank() }.map { LyricLine(null, null, it.trim()) }
+        // Plain lyrics keep the empty lines between verses.
+        else raw.removePrefix("\uFEFF").trim().ifEmpty { return emptyList() }.lines().map { LyricLine(null, null, it.trim()) }
     }
 
     fun active(lines: List<LyricLine>, position: Long): Int =

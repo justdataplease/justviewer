@@ -24,6 +24,8 @@ import com.justdataplease.justviewer.data.DateSource
 import com.justdataplease.justviewer.data.DateTaken
 import com.justdataplease.justviewer.data.Media
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okio.Buffer
 import java.io.ByteArrayInputStream
@@ -44,21 +46,14 @@ object GcsThumbs {
     private const val LARGE_EDGE = 768
     private const val MIN_EXIF_EDGE = 150
 
+    /** Whole originals are held in memory while their preview is made; a cell scrolled away while waiting costs nothing. */
+    private val gate = Semaphore(4)
+
     private fun key(item: Media, tier: String) = "gt:${item.id}:${item.modifiedAt}:$tier"
 
     /** Keeps an EXIF thumbnail found while reading photo details, so the grid needn't fetch it again. */
     fun store(loader: ImageLoader, item: Media, jpeg: ByteArray) {
-        if (Previews.longEdge(jpeg) >= MIN_EXIF_EDGE) loader.diskCache?.let { save(it, key(item, "s"), jpeg) }
-    }
-
-    private fun save(cache: DiskCache, key: String, bytes: ByteArray) {
-        val editor = cache.openEditor(key) ?: return
-        try {
-            cache.fileSystem.write(editor.data) { write(bytes) }
-            editor.commit()
-        } catch (e: Exception) {
-            editor.abort()
-        }
+        if (Previews.longEdge(jpeg) >= MIN_EXIF_EDGE) loader.diskCache?.put(key(item, "s"), jpeg)
     }
 
     class Factory(private val gcs: GcsApi, private val headers: () -> Map<String, String>) : Fetcher.Factory<GcsThumb> {
@@ -84,7 +79,7 @@ object GcsThumbs {
                 }
             }
             val (tier, jpeg) = make(large) ?: throw IOException("No preview for ${item.name}")
-            cache?.let { save(it, key(item, tier), jpeg) }
+            cache?.put(key(item, tier), jpeg)
             return SourceResult(ImageSource(Buffer().write(jpeg), options.context), "image/jpeg", DataSource.NETWORK)
         }
 
@@ -94,9 +89,23 @@ object GcsThumbs {
                 val exifThumb = gcs.head(item)?.let { PhotoExif.read(it)?.thumbnail }
                 if (exifThumb != null && Previews.longEdge(exifThumb) >= MIN_EXIF_EDGE) return "s" to exifThumb
             }
-            val full = gcs.bytes(item) ?: return null
-            return withContext(Dispatchers.Default) { Previews.shrink(full, LARGE_EDGE) }?.let { "l" to it }
+            return gate.withPermit {
+                gcs.bytes(item)?.let { full -> withContext(Dispatchers.Default) { Previews.shrink(full, LARGE_EDGE) } }
+            }?.let { "l" to it }
         }
+    }
+}
+
+/** Keeps a picture made on the phone; false when it couldn't be written. */
+fun DiskCache.put(key: String, bytes: ByteArray): Boolean {
+    val editor = openEditor(key) ?: return false
+    return try {
+        fileSystem.write(editor.data) { write(bytes) }
+        editor.commit()
+        true
+    } catch (_: Exception) {
+        editor.abort()
+        false
     }
 }
 

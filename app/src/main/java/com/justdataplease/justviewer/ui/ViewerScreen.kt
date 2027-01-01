@@ -107,6 +107,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -121,7 +123,9 @@ import com.justdataplease.justviewer.MediaImages
 import com.justdataplease.justviewer.data.DateSource
 import com.justdataplease.justviewer.data.Media
 import com.justdataplease.justviewer.services
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -149,6 +153,8 @@ fun ViewerScreen(vm: AppViewModel, items: List<Media>, start: Int, slideshowAtSt
     BackHandler { close() }
     SystemBars(visible = chrome)
     val player = rememberPlayer(context)
+    var videoPlaying by remember { mutableStateOf(false) }
+    KeepScreenOn(slideshow || videoPlaying)
 
     // One player follows the settled page; photos stop it.
     LaunchedEffect(pager, items) {
@@ -175,7 +181,12 @@ fun ViewerScreen(vm: AppViewModel, items: List<Media>, start: Int, slideshowAtSt
                 chrome = true
                 break
             }
-            pager.animateScrollToPage(pager.currentPage + 1)
+            try {
+                pager.animateScrollToPage(pager.currentPage + 1)
+            } catch (_: CancellationException) {
+                // A swipe took over; the slideshow goes on from there.
+                ensureActive()
+            }
         }
     }
 
@@ -190,9 +201,11 @@ fun ViewerScreen(vm: AppViewModel, items: List<Media>, start: Int, slideshowAtSt
             val item = items[page]
             if (item.isVideo) {
                 VideoPage(
+                    vm = vm,
                     item = item,
                     player = player,
                     active = pager.settledPage == page,
+                    onPlaying = { videoPlaying = it },
                     onChrome = { chrome = it },
                     onTap = { slideshow = false; chrome = !chrome },
                 )
@@ -426,13 +439,18 @@ private fun ZoomableImage(
             translationX = offset.x
             translationY = offset.y + dragY
         }
-        val large = remember(item.id, px) { MediaImages.large(context, item, px, placeholderPx = MediaImages.gridPx) }
+        // The viewer keeps the list it was opened with; the library's copy has the newest thumbnail link.
+        val large = remember(item.id, vm.index, px) {
+            MediaImages.large(context, vm.newest(item), px, placeholderPx = MediaImages.gridPx)
+        }
         AsyncImage(
             model = large,
             contentDescription = item.name,
             contentScale = ContentScale.Fit,
             modifier = transform,
             onSuccess = { content = it.painter.intrinsicSize },
+            // The link has run out and the folder isn't read again yet: the original needs none.
+            onError = { wantOriginal = true },
         )
         if (wantOriginal) {
             val original = remember(item.id) { MediaImages.original(context, vm.mediaUrl(item), item, 4096) }
@@ -452,12 +470,14 @@ private fun rememberPlayer(context: Context): ExoPlayer {
             .build().apply { repeatMode = Player.REPEAT_MODE_OFF }
     }
     DisposableEffect(player) { onDispose { player.release() } }
+    // Only music plays on in the background; it has the media controls to stop it.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
     return player
 }
 
 @AndroidOptIn(UnstableApi::class)
 @Composable
-private fun VideoPage(item: Media, player: ExoPlayer, active: Boolean, onChrome: (Boolean) -> Unit, onTap: () -> Unit) {
+private fun VideoPage(vm: AppViewModel, item: Media, player: ExoPlayer, active: Boolean, onPlaying: (Boolean) -> Unit, onChrome: (Boolean) -> Unit, onTap: () -> Unit) {
     val context = LocalContext.current
     var error by remember(item.id) { mutableStateOf<String?>(null) }
     DisposableEffect(player, active) {
@@ -465,12 +485,17 @@ private fun VideoPage(item: Media, player: ExoPlayer, active: Boolean, onChrome:
             override fun onPlayerError(e: PlaybackException) {
                 error = "This video can't be played here."
             }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) = onPlaying(isPlaying)
         }
         if (active) player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        onDispose {
+            player.removeListener(listener)
+            if (active) onPlaying(false)
+        }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val thumb = remember(item.id) { MediaImages.thumb(context, item, 1280) }
+        val thumb = remember(item.id, vm.index) { MediaImages.thumb(context, vm.newest(item), 1280) }
         if (!active || error != null) {
             AsyncImage(thumb, item.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } })
             if (error == null) Icon(Icons.Filled.PlayCircle, null, Modifier.size(64.dp), tint = Color.White.copy(alpha = 0.9f))

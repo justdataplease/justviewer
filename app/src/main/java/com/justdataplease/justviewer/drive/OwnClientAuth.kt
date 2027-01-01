@@ -38,7 +38,7 @@ class OwnSignInExpired : IOException("Sign in again with your Google Cloud proje
 /**
  * Sign-in through the person's own Google Cloud project, with a Desktop app client: Google's OAuth flow for installed
  * apps. The browser shows Google's consent screen and returns to a one-time server on 127.0.0.1, and the code is
- * exchanged with PKCE. Google then gives access to their project, never to JustPhotoViewer's.
+ * exchanged with PKCE. Google then gives access to their project, never to DriveViewer's.
  */
 class OwnClientAuth(private val context: Context) {
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
@@ -123,7 +123,7 @@ class OwnClientAuth(private val context: Context) {
                     return@use
                 }
                 val ok = code != null && query.queryParameter("state") == state
-                val body = page(if (ok) "Signed in" else "Sign-in didn't finish", if (ok) "Go back to JustPhotoViewer." else "Go back to JustPhotoViewer and try again.")
+                val body = page(if (ok) "Signed in" else "Sign-in didn't finish", if (ok) "Go back to DriveViewer." else "Go back to DriveViewer and try again.")
                 out.write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
                 out.write(body)
                 out.flush()
@@ -141,10 +141,10 @@ class OwnClientAuth(private val context: Context) {
         val back = "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${context.packageName};end"
         return """
             <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>JustPhotoViewer</title></head>
+            <title>DriveViewer</title></head>
             <body style="font-family:sans-serif;text-align:center;padding:48px 24px;color:#1c1b1f">
             <h2>$title</h2><p>$text</p>
-            <p><a href="$back" style="display:inline-block;margin-top:12px;padding:14px 28px;border-radius:14px;background:#1c1b1f;color:#fff;text-decoration:none">Open JustPhotoViewer</a></p>
+            <p><a href="$back" style="display:inline-block;margin-top:12px;padding:14px 28px;border-radius:14px;background:#1c1b1f;color:#fff;text-decoration:none">Open DriveViewer</a></p>
             </body></html>
         """.trimIndent().toByteArray()
     }

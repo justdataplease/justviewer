@@ -3,30 +3,38 @@ package com.justdataplease.justviewer.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Compact JSON for the cached library, so the grid opens instantly while Drive is checked again. */
+/**
+ * Compact JSON for the cached library, so the grid opens instantly while Drive is checked again. The first line has the
+ * folders, then comes a line per photo, so a big library is never in memory as one text.
+ */
 object IndexCodec {
     private const val VERSION = 1
 
-    fun encode(index: LibraryIndex): String = JSONObject().apply {
+    fun encode(index: LibraryIndex): Sequence<String> = sequenceOf(header(index)) + index.items.asSequence().map { encode(it).toString() }
+
+    private fun header(index: LibraryIndex): String = JSONObject().apply {
         put("v", VERSION)
         put("root", JSONObject().put("id", index.root.id).put("name", index.root.name).putOpt("drive", index.root.driveId))
         put("sub", index.includeSubfolders)
         put("at", index.scannedAt)
+        putOpt("cursor", index.cursor)
         put("folders", JSONArray().apply {
             index.folders.values.forEach { put(JSONObject().put("id", it.id).put("n", it.name).putOpt("p", it.parentId)) }
         })
-        put("items", JSONArray().apply { index.items.forEach { put(encode(it)) } })
     }.toString()
 
-    fun decode(text: String): LibraryIndex? = runCatching {
-        val o = JSONObject(text)
+    fun decode(lines: Sequence<String>): LibraryIndex? = runCatching {
+        val rest = lines.iterator()
+        val o = JSONObject(rest.next())
         if (o.optInt("v") != VERSION) return null
         val r = o.getJSONObject("root")
         val folders = o.getJSONArray("folders").let { a ->
             (0 until a.length()).map { a.getJSONObject(it) }.associate { it.getString("id") to DriveFolder(it.getString("id"), it.getString("n"), it.str("p")) }
         }
-        val items = o.getJSONArray("items").let { a -> (0 until a.length()).map { decodeMedia(a.getJSONObject(it)) } }
-        LibraryIndex(FolderRef(r.getString("id"), r.getString("name"), r.str("drive")), o.optBoolean("sub", true), items, folders, o.optLong("at"))
+        // Up to 0.6.1 the photos were in the first line too.
+        val items = o.optJSONArray("items")?.let { a -> (0 until a.length()).map { decodeMedia(a.getJSONObject(it)) } }
+            ?: rest.asSequence().map { decodeMedia(JSONObject(it)) }.toList()
+        LibraryIndex(FolderRef(r.getString("id"), r.getString("name"), r.str("drive")), o.optBoolean("sub", true), items, folders, o.optLong("at"), o.str("cursor"))
     }.getOrNull()
 
     private fun encode(m: Media) = JSONObject().apply {

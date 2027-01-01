@@ -52,6 +52,8 @@ data class MusicIndex(
     val folders: Map<String, DriveFolder>,
     val files: List<MusicFile>,
     val scannedAt: Long = System.currentTimeMillis(),
+    /** See [com.justdataplease.justviewer.data.LibraryIndex.cursor]. */
+    val cursor: String? = null,
 )
 
 /** Keep the directory listing separate from the recursive queue used by Play all and Shuffle. */
@@ -98,8 +100,13 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
                 texts.putIfAbsent(stem, it)
                 if (language.matches(stem.substringAfterLast('.', ""))) translations.putIfAbsent(stem.substringBeforeLast('.'), it)
             }
-            val order = compareBy<MusicFile> { tags[it.key]?.disc ?: 1 }
-                .thenBy { tags[it.key]?.track ?: leadingNumber.find(it.name)?.value?.toIntOrNull() ?: Int.MAX_VALUE }
+            // Tags give the order only on a whole album. In a playlist folder they number the tracks of other albums, and
+            // tracks not read yet would go before or after the rest.
+            val known = audio.map { tags[it.key] }
+            val album = null !in known && known.distinctBy { it?.album }.size == 1
+            fun numbers(file: MusicFile) = if (album) tags[file.key] else null
+            val order = compareBy<MusicFile> { numbers(it)?.disc ?: 1 }
+                .thenBy { numbers(it)?.track ?: leadingNumber.find(it.name)?.value?.toIntOrNull() ?: Int.MAX_VALUE }
                 .thenBy { it.name.lowercase() }.thenBy { it.id }
             for (file in audio.sortedWith(order)) {
                 val stem = file.stem.lowercase()
@@ -113,10 +120,16 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
         visit(root.id, null)
     }
 
-    private companion object {
-        val coverNames = listOf("cover", "folder", "front", "album", "albumart", "artwork")
-        val leadingNumber = Regex("""^\d+""")
-        val language = Regex("""[a-z]{2,3}(-[a-z]{2,4})?""")
-        val folderOrder = compareBy<DriveFolder> { it.name.lowercase() }.thenBy { it.id }
+    companion object {
+        private val coverNames = listOf("cover", "folder", "front", "album", "albumart", "artwork")
+        private val leadingNumber = Regex("""^\d+""")
+        private val language = Regex("""[a-z]{2,3}(-[a-z]{2,4})?""")
+        private val folderOrder = compareBy<DriveFolder> { it.name.lowercase() }.thenBy { it.id }
+
+        /** "cover.jpg", "AlbumArtSmall.jpg", or a picture named after one of [folders]: its own and the ones above. */
+        fun isCover(name: String, folders: List<String>): Boolean {
+            val stem = name.substringBeforeLast('.')
+            return stem.lowercase() in coverNames || stem.startsWith("albumart", true) || folders.any { it.equals(stem, true) }
+        }
     }
 }

@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class DriveScanTest {
 
     /** A Drive tree served from memory: answers "in parents" queries, pages after [pageSize] files or the asked page size. */
-    private class FakeDrive(private val pageSize: Int = 20) : Interceptor {
+    internal class FakeDrive(private val pageSize: Int = 20, private val wait: Long = 30) : Interceptor {
         val files = ArrayList<JSONObject>()
         val busyOnce = Collections.synchronizedSet(HashSet<String>())
         private val inFlight = AtomicInteger()
@@ -37,6 +37,16 @@ class DriveScanTest {
         /** Every request: (folders asked, page size). */
         val requests = Collections.synchronizedList(ArrayList<Pair<Int, Int>>())
 
+        /** Drive's list of changes: only what was touched itself, so nothing about the files in a moved folder. */
+        val changes = ArrayList<String>()
+        var owned = true
+        var knowsTokens = true
+        /** Folders above the root that are in the trash, and with them everything below. */
+        var rootTrashed = false
+        /** Asked for more changes than this at once, Drive answers 500. */
+        var mostChanges = 1000
+        val changePages = AtomicInteger()
+
         fun folder(id: String, parent: String) {
             files += JSONObject().put("id", id).put("name", id).put("mimeType", DriveJson.FOLDER_MIME).put("parents", JSONArray().put(parent))
         }
@@ -48,11 +58,17 @@ class DriveScanTest {
 
         override fun intercept(chain: Interceptor.Chain): Response {
             val url = chain.request().url
+            val path = url.encodedPath.substringAfter("/drive/v3")
+            when {
+                path == "/changes/startPageToken" -> return respond(chain, 200, JSONObject().put("startPageToken", "${changes.size}").toString())
+                path == "/changes" -> return changesFrom(chain, url.queryParameter("pageToken")!!.toInt())
+                path != "/files" -> return respond(chain, 200, JSONObject().put("ownedByMe", owned).put("trashed", rootTrashed).toString())
+            }
             val q = url.queryParameter("q").orEmpty()
             val now = inFlight.incrementAndGet()
             mostAtOnce.accumulateAndGet(now) { a, b -> maxOf(a, b) }
             try {
-                Thread.sleep(30)
+                Thread.sleep(wait)
                 if (busyOnce.remove(q)) return respond(chain, 503, """{"error":{"code":503,"message":"Backend Error"}}""")
                 val parents = Regex("'([^']+)' in parents").findAll(q).map { it.groupValues[1] }.toSet()
                 val askedPage = url.queryParameter("pageSize")?.toInt() ?: 1000
@@ -65,7 +81,10 @@ class DriveScanTest {
                         """{"error":{"code":500,"message":"Internal Error","errors":[{"domain":"global","reason":"internalError","message":"Internal Error"}]}}""",
                     )
                 }
-                val matching = files.filter { it.getJSONArray("parents").getString(0) in parents }
+                val folders = "mimeType" !in q || DriveJson.FOLDER_MIME in q
+                val matching = files.filter {
+                    !it.optBoolean("trashed") && it.optJSONArray("parents")?.getString(0) in parents && (folders || it.getString("mimeType") != DriveJson.FOLDER_MIME)
+                }
                 val from = url.queryParameter("pageToken")?.toInt() ?: 0
                 val page = matching.drop(from).take(size)
                 val body = JSONObject().put("files", JSONArray(page))
@@ -74,6 +93,18 @@ class DriveScanTest {
             } finally {
                 inFlight.decrementAndGet()
             }
+        }
+
+        private fun changesFrom(chain: Interceptor.Chain, from: Int): Response {
+            changePages.incrementAndGet()
+            if (!knowsTokens) return respond(chain, 400, "{}")
+            if (chain.request().url.queryParameter("pageSize")!!.toInt() > mostChanges) return respond(chain, 500, "{}")
+            val page = changes.drop(from).take(pageSize).map { id ->
+                JSONObject().put("fileId", id).putOpt("file", files.find { it.getString("id") == id })
+            }
+            val body = JSONObject().put("changes", JSONArray(page))
+            if (from + pageSize < changes.size) body.put("nextPageToken", "${from + pageSize}") else body.put("newStartPageToken", "${changes.size}")
+            return respond(chain, 200, body.toString())
         }
 
         private fun respond(chain: Interceptor.Chain, code: Int, body: String) = Response.Builder()
@@ -140,6 +171,23 @@ class DriveScanTest {
         assertEquals("art", song.cover?.id)
         assertEquals("lyric", song.lyrics?.id)
         assertEquals(3, result.files.size)
+    }
+
+    @Test fun aMusicFolderDriveFailsOnLeavesTheRest() {
+        val drive = FakeDrive()
+        for (name in listOf("good", "bad")) {
+            drive.folder(name, "root")
+            drive.files += JSONObject().put("id", "$name-track").put("name", "$name.mp3").put("mimeType", "audio/mpeg")
+                .put("parents", JSONArray().put(name))
+        }
+        drive.failing = { _, _, q -> "'bad' in parents" in q }
+        val api = DriveApi(OkHttpClient.Builder().addInterceptor(drive).build(), retryWait = 1)
+
+        val result = runBlocking { api.scanMusic(FolderRef("root", "Music")) {} }
+
+        assertEquals(listOf("good-track"), result.files.map { it.id })
+        assertEquals(setOf("root", "good", "bad"), result.folders.keys)
+        assertEquals(0L, result.scannedAt)
     }
 
     @Test fun busyPageIsAskedAgain() {

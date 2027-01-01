@@ -66,7 +66,7 @@ fun SharedLinkScreen(vm: AppViewModel) {
     val open = { keyboard?.hide(); vm.openLink(link) }
     GuideScaffold(vm, "Open a shared link") {
         Text(
-            "See a folder without signing in. JustPhotoViewer gets no access to your Google account.",
+            "See a folder without signing in. DriveViewer gets no access to your Google account.",
             style = MaterialTheme.typography.bodyLarge,
         )
         Spacer(Modifier.height(16.dp))
@@ -111,7 +111,7 @@ fun OwnProjectScreen(vm: AppViewModel) {
     var error by remember { mutableStateOf<String?>(null) }
     GuideScaffold(vm, "Your own Google Cloud project") {
         Text(
-            "Sign in through a Google Cloud project you own. Google then gives access to your project, not to JustPhotoViewer's. About 5 minutes, once.",
+            "Sign in through a Google Cloud project you own. Google then gives access to your project, not to DriveViewer's. About 5 minutes, once.",
             style = MaterialTheme.typography.bodyLarge,
         )
         GuideTitle("In Google Cloud")

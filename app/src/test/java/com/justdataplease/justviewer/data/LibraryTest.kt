@@ -61,6 +61,29 @@ class LibraryTest {
         assertTrue(Library.albums(index, archived = setOf("c")).none { it.folderId == "trips" })
     }
 
+    @Test fun coversOfTheMusicFolderAreNotPhotos() {
+        fun picture(id: String, folder: String, name: String) =
+            media(id, today, folder, name).copy(cameraMake = null, cameraModel = null)
+        val mixed = index.copy(
+            items = index.items + listOf(
+                picture("c1", "album", "cover.jpg"), picture("c2", "album", "AlbumArtSmall.jpg"), picture("c3", "cd1", "Back To Black.png"),
+                picture("c4", "live", "folder.jpg"), picture("c5", "live", "concert.jpg"), picture("c6", "trips", "cover.jpg"),
+            ),
+            folders = index.folders + listOf(
+                DriveFolder("music", "Music", "root"), DriveFolder("album", "Back To Black", "music"),
+                DriveFolder("cd1", "CD1", "album"), DriveFolder("live", "Live", "music"),
+            ).associateBy { it.id },
+        )
+        fun hidden(music: String?, favorites: Set<String> = emptySet()) =
+            (mixed.items - Library.withoutCovers(mixed, music, favorites).items.toSet()).map { it.id }
+
+        // A folder that also holds an ordinary photo stays whole, and nothing outside the music folder is touched.
+        assertEquals(listOf("c1", "c2", "c3"), hidden("music"))
+        assertEquals(listOf("c1", "c3"), hidden("music", favorites = setOf("c2")))
+        assertTrue(hidden(null).isEmpty() && hidden("root").isEmpty() && hidden("content://music").isEmpty())
+        assertEquals(listOf("Trips", "Live", "Naxos"), Library.albums(Library.withoutCovers(mixed, "music")).map { it.title }.sortedBy { listOf("Trips", "Live", "Naxos").indexOf(it) })
+    }
+
     @Test fun onThisDaySkipsScreenshotsAndThisYear() {
         val memories = Library.onThisDay(index.items, zone, today)
         assertEquals(listOf(1), memories.map { it.yearsAgo })

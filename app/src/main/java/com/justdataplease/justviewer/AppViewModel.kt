@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
-import android.net.ConnectivityManager
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -30,6 +29,8 @@ import com.justdataplease.justviewer.data.Media
 import com.justdataplease.justviewer.data.Memory
 import com.justdataplease.justviewer.demo.DemoDrive
 import com.justdataplease.justviewer.data.OwnClient
+import com.justdataplease.justviewer.data.isDue
+import com.justdataplease.justviewer.data.maxAge
 import com.justdataplease.justviewer.drive.Access
 import com.justdataplease.justviewer.drive.AuthStep
 import com.justdataplease.justviewer.drive.DriveException
@@ -45,10 +46,12 @@ import com.justdataplease.justviewer.gcs.GcsThumbs
 import com.justdataplease.justviewer.gcs.PhotoExif
 import com.justdataplease.justviewer.drive.await
 import com.justdataplease.justviewer.drive.readable
+import com.justdataplease.justviewer.ui.EntryCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -63,7 +66,9 @@ import okhttp3.FormBody
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.text.NumberFormat
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -191,6 +196,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var readPhotoDetails by mutableStateOf(prefs.readPhotoDetails)
         private set
+    var showLyrics by mutableStateOf(prefs.showLyrics)
+        private set
 
     /** Progress of reading dates and camera details from Cloud Storage JPEGs. */
     var detailsDone by mutableIntStateOf(0)
@@ -217,7 +224,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var suggestions by mutableStateOf(SearchSuggestions())
         private set
-    private var corpus: List<Pair<Media, String>> = emptyList()
+    /** What each photo can be found by; made by the first search. */
+    private var corpus: List<Pair<Media, String>>? = null
+
+    /** Google's answer to the last search, with the folder and words it was for. */
+    private var driveHits: Pair<String, Set<String>>? = null
 
     var query by mutableStateOf("")
         private set
@@ -241,6 +252,17 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private var transferJob: Job? = null
     private var detailsJob: Job? = null
 
+    /** When the last read ended, also one that failed or left folders out. */
+    private var lastRead = 0L
+
+    /** The last check of the open folder that worked, for the screen. Unfinished uploads can hold scannedAt back. */
+    var checkedAt by mutableLongStateOf(0L)
+        private set
+    private var derivedOn: LocalDate? = null
+
+    /** The music folder whose covers the gallery leaves out now. */
+    private var coversOf: String? = null
+
     init {
         when {
             demo -> {
@@ -258,7 +280,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { onStartupAuth(services.auth.authorize()) }
             }
         }
-        if (prefs.musicOpen && prefs.musicFolder != null || music.playback.current != null) routes += Route.Music
+        if (prefs.musicOpen && prefs.musicFolder != null || services.musicInUse) routes += Route.Music
     }
 
     // ---- Navigation
@@ -277,7 +299,11 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Returns false when there is nothing to go back to. */
     fun back(): Boolean {
         if (routes.size <= 1) return false
-        if (route == Route.Music) prefs.musicOpen = false
+        if (route == Route.Music) {
+            prefs.musicOpen = false
+            // Another music folder, or none: its covers leave the gallery, and the last one's come back.
+            if (prefs.musicFolder?.id != coversOf) derive()
+        }
         routes.removeAt(routes.lastIndex)
         return true
     }
@@ -311,6 +337,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
      * Google's answer reaches the app while the browser is still open, so a finished sign-in is already done by now.
      */
     fun onResumed() {
+        // The app can stay in memory for days, for one because of the music.
+        index?.let {
+            // "Today" and "On this day" are made for a date, also when no photo is new.
+            if (derivedOn != LocalDate.now()) derive()
+            if (scanJob?.isActive != true && isDue(it.scannedAt, it.cursor, lastRead)) refresh()
+        }
         val job = authJob ?: return
         if (ownClient == null || !job.isActive || System.currentTimeMillis() - authStarted < 2_000) return
         viewModelScope.launch {
@@ -340,7 +372,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val ref = if (driveId != null) {
-                    if (BuildConfig.DRIVE_API_KEY.isEmpty() && !driveAllowed) throw IOException("This copy of JustPhotoViewer can't open shared Drive links.")
+                    if (BuildConfig.DRIVE_API_KEY.isEmpty() && !driveAllowed) throw IOException("This copy of DriveViewer can't open shared Drive links.")
                     services.driveApi.folderRef(driveId)
                 } else {
                     bucket!!.ref().also { services.gcs.folders(FolderLocation.Children(it)) }
@@ -387,12 +419,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    /** Back to signing in through JustPhotoViewer's own project. */
+    /** Back to signing in through DriveViewer's own project. */
     fun stopOwnClient() = switchClient(null)
 
     /** Gives back the current access, then signs in again with [client] for what was allowed before. */
     private fun switchClient(client: OwnClient?) {
-        val access = if (!driveAllowed && storageAllowed) Access.Storage else Access.Drive
+        val access = usualAccess
         val signedIn = prefs.account != null
         val old = services.auth.signOut()
         viewModelScope.launch { revoke(old) }
@@ -421,8 +453,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             connecting = true
             pendingAccess = null
             consent = intent
-        } else connect()
+        } else connect(usualAccess)
     }
+
+    /** The access this account already gave, for signing in again. */
+    private val usualAccess get() = if (!driveAllowed && storageAllowed) Access.Storage else Access.Drive
+    val signInExpired get() = needsReconnect || services.auth.needsConsent
 
     fun consentShown() {
         consent = null
@@ -435,8 +471,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     /** A different Google account was picked: start over with that account's Drive. */
     fun switchAccount(email: String) {
         if (email == prefs.account) return
-        music.forget()
-        val access = if (driveAllowed) Access.Drive else Access.Storage
+        // Music on this device has nothing to do with the account.
+        if (music.root?.id?.startsWith("content://") != true) music.forget()
+        val access = usualAccess
         services.auth.signOut()
         services.auth.account = email
         prefs.account = email
@@ -474,6 +511,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 val signedIn = fetched.getOrNull() ?: step.user
                 if (signedIn == null && fetched.isFailure) return@launch
                 needsReconnect = false
+                if (Route.Music in routes && music.error != null) music.refresh()
                 if (!demo && signedIn != null) {
                     user = signedIn
                     prefs.user = signedIn
@@ -559,11 +597,17 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     // ---- Library
 
     fun openFolder(ref: FolderRef) {
+        // Choosing the open folder once more reads all of it again, not only the changes.
+        val again = ref.id == folder?.id
         folder = ref
         prefs.folder = ref
         recentFolders = (listOf(ref) + recentFolders.filter { it.id != ref.id }).take(6)
         prefs.recentFolders = recentFolders
+        // A read still going belongs to the folder before; what it found so far is kept for that folder.
+        scanJob?.cancel()
+        scanError = null
         index = null
+        checkedAt = 0L
         derive()
         while (routes.size > 1 && route !is Route.Home) routes.removeAt(routes.lastIndex)
         if (route !is Route.Home) {
@@ -571,25 +615,28 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             routes += Route.Home
         }
         tab = 0
-        loadLibrary(ref, force = false)
+        loadLibrary(ref, force = again, whole = again)
     }
 
-    private fun loadLibrary(ref: FolderRef, force: Boolean) {
+    private fun loadLibrary(ref: FolderRef, force: Boolean, whole: Boolean = false) {
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { services.indexStore.load(ref.id) }
             if (folder?.id != ref.id) return@launch
             if (cached != null) applyIndex(cached)
-            val stale = cached == null || System.currentTimeMillis() - cached.scannedAt > STALE_MS ||
+            val stale = cached == null || System.currentTimeMillis() - cached.scannedAt > maxAge(cached.cursor) ||
                 cached.includeSubfolders != includeSubfolders
-            if (force || stale) refresh() else startDetails()
+            if (force || stale) read(whole) else startDetails()
         }
     }
 
+    fun refresh() = read(whole = false)
+
     /**
      * Reads the folder in the background; every screen stays usable meanwhile. A folder read for the first time shows
-     * its photos as they're found; a library already read stays as it is until the new read is done.
+     * its photos as they're found; a library already read stays as it is until the new read is done. Drive is only asked
+     * for what changed since then, unless the [whole] folder is wanted.
      */
-    fun refresh() {
+    private fun read(whole: Boolean) {
         val ref = folder ?: return
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
@@ -597,7 +644,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             scanning = true
             scanError = null
             scanFound = 0
-            detailsJob?.cancel()
             val shown = index?.takeIf { it.root.id == ref.id && it.includeSubfolders == includeSubfolders }
             val firstRead = shown?.complete != true
             // A part read earlier stays on screen until this read has found more.
@@ -612,17 +658,29 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
             } else null
             try {
-                val scanned = withContext(Dispatchers.IO) {
+                detailsJob?.cancelAndJoin()
+                // A new read lists Cloud Storage objects afresh; details already read stay with unchanged objects.
+                val known = index?.takeIf { it.root.id == ref.id && ref.isGcs }?.items?.filter { it.metadataRead }.orEmpty().associateBy { it.id }
+                val updated = shown?.takeIf { it.cursor != null && !whole }?.let { withContext(Dispatchers.IO) { sourceOf(ref).update(it) } }
+                // Its place in Drive's changes is of no use any more. Should the whole read fail, it isn't due again in a minute.
+                if (updated == null && !whole && shown?.cursor != null) index = shown.copy(cursor = null)
+                val scanned = updated ?: withContext(Dispatchers.IO) {
                     sourceOf(ref).scan(ref, includeSubfolders) {
                         scanFound = it.items.size
-                        if (firstRead) soFar.value = it
+                        if (firstRead) soFar.value = keepDetails(it, known)
                     }
                 }
                 publisher?.cancel()
+                // Nothing less than the whole is saved from here on, also when another folder is opened now.
+                soFar.value = null
                 if (folder?.id == ref.id) {
-                    val fresh = keepReadDetails(scanned)
-                    applyIndex(fresh)
-                    withContext(Dispatchers.IO) { services.indexStore.save(fresh) }
+                    val fresh = withContext(Dispatchers.Default) { keepDetails(scanned, known) }
+                    val same = shown?.complete == true &&
+                        withContext(Dispatchers.Default) { fresh.root == shown.root && fresh.folders == shown.folders && fresh.items == shown.items }
+                    // Nothing new: the grid isn't built again and only the time of the check is written.
+                    if (same) index = fresh else applyIndex(fresh)
+                    checkedAt = System.currentTimeMillis()
+                    withContext(NonCancellable + Dispatchers.IO) { if (same) services.indexStore.saveCheck(fresh) else services.indexStore.save(fresh) }
                 }
             } catch (e: CancellationException) {
                 // Another folder or setting: the part found waits in the cache for the folder's next open. Not after
@@ -633,7 +691,9 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 publisher?.cancel()
                 // Photos found before the failure stay on screen and in the cache; the next read starts from them.
-                val part = soFar.value?.takeIf { it.items.size > floor && folder?.id == ref.id }
+                // A read that only missed some folders is as good as the last one, and its thumbnail links are new.
+                val enough = if (e is PartlyRead) maxOf(floor, 1) else floor + 1
+                val part = soFar.value?.takeIf { it.items.size >= enough && folder?.id == ref.id }
                 if (part != null) {
                     applyIndex(part)
                     withContext(Dispatchers.IO) { services.indexStore.save(part) }
@@ -650,6 +710,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             } finally {
                 // A read cancelled for a new one leaves the flags to it.
                 if (scanJob === job) {
+                    lastRead = System.currentTimeMillis()
                     scanning = false
                     reading = false
                 }
@@ -658,15 +719,16 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A rescan lists Cloud Storage objects afresh; details already read stay with unchanged objects. */
-    private fun keepReadDetails(fresh: LibraryIndex): LibraryIndex {
-        val old = index?.takeIf { it.root.id == fresh.root.id && fresh.root.isGcs } ?: return fresh
-        val known = old.items.filter { it.metadataRead }.associateBy { it.id }
-        if (known.isEmpty()) return fresh
-        return fresh.copy(items = fresh.items.map { n -> known[n.id]?.takeIf { it.modifiedAt == n.modifiedAt } ?: n })
-    }
+    private fun keepDetails(fresh: LibraryIndex, known: Map<String, Media>): LibraryIndex =
+        if (known.isEmpty()) fresh
+        else fresh.copy(items = fresh.items.map { n -> known[n.id]?.takeIf { it.modifiedAt == n.modifiedAt } ?: n })
 
     private fun needsDetails(item: Media) = item.isGcs && !item.metadataRead && item.mimeType == "image/jpeg"
+
+    fun changeShowLyrics(on: Boolean) {
+        showLyrics = on
+        prefs.showLyrics = on
+    }
 
     fun changeReadPhotoDetails(on: Boolean) {
         readPhotoDetails = on
@@ -684,40 +746,45 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun startDetails() {
         detailsJob?.cancel()
         val current = index ?: return
-        if (!current.root.isGcs || !readPhotoDetails) return
         // About 96 KB per photo adds up; wait for Wi-Fi (the next open or refresh starts it again).
-        if (app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false) return
-        val todo = current.items.filter(::needsDetails)
-        if (todo.isEmpty()) return
+        if (!current.root.isGcs || !readPhotoDetails || !app.unmetered) return
+        val musicFolder = prefs.musicFolder?.id
         detailsJob = viewModelScope.launch {
+            val job = coroutineContext.job
+            val todo = withContext(Dispatchers.Default) { Library.withoutCovers(current, musicFolder).items.filter(::needsDetails) }
             detailsTotal = todo.size
             detailsDone = 0
+            if (todo.isEmpty()) return@launch
             val counter = AtomicInteger()
             val results = ConcurrentHashMap<String, Media>()
             val gate = Semaphore(4)
             val flusher = launch {
                 while (true) {
-                    delay(20_000)
+                    // Each time the whole library is sorted and written again, so a big one updates less often.
+                    delay(20_000 + todo.size * 5L)
                     flushDetails(current.root.id, results)
                 }
             }
             try {
-                todo.map { item ->
-                    launch(Dispatchers.IO) {
-                        gate.withPermit {
-                            // A failed read is left for next time; a photo without EXIF is marked read.
-                            val head = runCatching { services.gcs.head(item) }.getOrNull() ?: return@withPermit
-                            val details = PhotoExif.read(head)
-                            details?.thumbnail?.let { GcsThumbs.store(app.imageLoader, item, it) }
-                            results[item.id] = PhotoExif.apply(item, details)
-                            detailsDone = counter.incrementAndGet()
+                withContext(Dispatchers.Default) {
+                    todo.map { item ->
+                        launch(Dispatchers.IO) {
+                            gate.withPermit {
+                                // A failed read is left for next time; a photo without EXIF is marked read.
+                                val head = runCatching { if (app.unmetered) services.gcs.head(item) else null }.getOrNull() ?: return@withPermit
+                                val details = PhotoExif.read(head)
+                                details?.thumbnail?.let { GcsThumbs.store(app.imageLoader, item, it) }
+                                results[item.id] = PhotoExif.apply(item, details)
+                                detailsDone = counter.incrementAndGet()
+                            }
                         }
-                    }
-                }.joinAll()
+                    }.joinAll()
+                }
             } finally {
                 flusher.cancel()
                 withContext(NonCancellable) { flushDetails(current.root.id, results) }
-                detailsTotal = 0
+                // Another folder's details may be on their way by now.
+                if (detailsJob === job) detailsTotal = 0
             }
         }
     }
@@ -726,15 +793,21 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (results.isEmpty()) return
         val batch = HashMap(results)
         batch.keys.forEach { results.remove(it) }
-        val current = index?.takeIf { it.root.id == rootId } ?: return
+        val shown = index?.takeIf { it.root.id == rootId }
+        // Another folder is open by now: the details go to the saved library. Signing out has deleted that one.
+        val current = shown ?: withContext(Dispatchers.IO) { services.indexStore.load(rootId) } ?: return
         val updated = current.copy(items = current.items.map { batch[it.id] ?: it })
-        applyIndex(updated)
+        if (shown != null) applyIndex(updated)
         withContext(Dispatchers.IO) { services.indexStore.save(updated) }
     }
+
+    /** The library's copy of a photo. The viewer keeps the list it was opened with, and the library may know more by now. */
+    fun newest(item: Media) = index?.items?.firstOrNull { it.id == item.id } ?: item
 
     /** The photo with its EXIF details, read now if the background pass hasn't reached it (Info sheet). */
     suspend fun details(item: Media): Media {
         if (!needsDetails(item)) return item
+        newest(item).let { if (!needsDetails(it)) return it }
         val head = runCatching { services.gcs.head(item) }.getOrNull() ?: return item
         val details = withContext(Dispatchers.Default) { PhotoExif.read(head) }
         val updated = PhotoExif.apply(item, details)
@@ -779,6 +852,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         folder = null
         recentFolders = emptyList()
         index = null
+        checkedAt = 0L
         scanError = null
         derive()
     }
@@ -788,22 +862,30 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         val current = index
         if (current == null) {
             all = emptyList(); timeline = emptyList(); albums = emptyList(); memories = emptyList()
-            corpus = emptyList(); suggestions = SearchSuggestions(); searchResults = emptyList()
+            corpus = null; suggestions = SearchSuggestions(); searchResults = emptyList()
+            EntryCache.start(emptyList(), false, emptyList())
             return
         }
+        derivedOn = LocalDate.now()
         val hidden = archived
+        val musicFolder = prefs.musicFolder?.id
+        coversOf = musicFolder
+        val kept = favorites
         deriveJob = viewModelScope.launch {
             // Published together, so the grid's first frame already has its "On this day" row.
-            val sorted = withContext(Dispatchers.Default) { Library.newestFirst(current.items) }
+            val photos = withContext(Dispatchers.Default) { Library.withoutCovers(current, musicFolder, kept) }
+            val sorted = withContext(Dispatchers.Default) { Library.newestFirst(photos.items) }
             val visible = withContext(Dispatchers.Default) { sorted.filter { it.id !in hidden } }
-            val newAlbums = withContext(Dispatchers.Default) { Library.albums(current, hidden) }
+            val newAlbums = withContext(Dispatchers.Default) { Library.albums(photos, hidden) }
             val newMemories = withContext(Dispatchers.Default) { Library.onThisDay(visible) }
+            val byMonth = GridLevels.byMonth(gridLevel)
+            EntryCache.start(visible, byMonth, withContext(Dispatchers.Default) { Library.gridEntries(visible, byMonth) })
             all = sorted
             timeline = visible
             albums = newAlbums
             memories = newMemories
-            corpus = withContext(Dispatchers.Default) { sorted.map { it to Library.searchText(it, current) } }
             suggestions = withContext(Dispatchers.Default) { suggest(visible, newAlbums) }
+            corpus = null
             if (query.isNotBlank()) search(query)
         }
     }
@@ -841,20 +923,30 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         if (text.isBlank()) {
             searchResults = emptyList()
             searchingDrive = false
+            driveHits = null
             return
         }
         val root = folder
         searchJob = viewModelScope.launch {
             delay(200)
-            val local = withContext(Dispatchers.Default) { Library.search(corpus, text, favorites) }
+            val library = index
+            val items = all
+            val texts = corpus ?: withContext(Dispatchers.Default) {
+                library?.let { items.map { item -> item to Library.searchText(item, it) } }.orEmpty()
+            }.also { corpus = it }
+            val local = withContext(Dispatchers.Default) { Library.search(texts, text, favorites) }
             searchResults = local
             val words = text.trim()
             // Drive's full-text search needs a sign-in; a shared link only has the local search.
             if (demo || linkMode || root == null || words.length < 3) return@launch
             searchingDrive = true
             try {
-                delay(400)
-                val ids = sourceOf(root).contentSearch(words, root)
+                // While a folder is being read, each part found searches again; Google is asked once.
+                val asked = "${root.id} $words"
+                val ids = driveHits?.takeIf { it.first == asked }?.second ?: run {
+                    delay(400)
+                    sourceOf(root).contentSearch(words, root).also { driveHits = asked to it }
+                }
                 val known = local.mapTo(HashSet()) { it.id }
                 val extra = all.filter { it.id in ids && it.id !in known && it.id !in archived }
                 if (extra.isNotEmpty()) searchResults = local + extra
@@ -904,7 +996,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             var before = 0L
             items.forEachIndexed { i, item ->
                 val file = File(File(dir, i.toString()).apply { mkdirs() }, safeName(item.name))
-                file.outputStream().use { out -> sourceOf(item).download(item, out) { progress(before + it) } }
+                file.outputStream().use { out -> copyOriginal(item, out) { progress(before + it) } }
                 before += file.length()
                 uris += FileProvider.getUriForFile(app, "${app.packageName}.files", file)
             }
@@ -932,10 +1024,23 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 before += item.size
             }
             withContext(Dispatchers.Main) {
-                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/JustPhotoViewer"
-                else "Saved ${items.size} items to Pictures/JustPhotoViewer"
+                message = if (items.size == 1) "Saved to ${if (items[0].isVideo) "Movies" else "Pictures"}/DriveViewer"
+                else "Saved ${items.size} items to Pictures/DriveViewer"
             }
         }
+    }
+
+    /** The original file: from the phone when the viewer already has it, else downloaded. */
+    @OptIn(ExperimentalCoilApi::class)
+    private suspend fun copyOriginal(item: Media, out: OutputStream, onBytes: (Long) -> Unit) {
+        app.imageLoader.diskCache?.openSnapshot(MediaImages.originalKey(item))?.use { kept ->
+            val file = kept.data.toFile()
+            if (file.length() == item.size) {
+                file.inputStream().use { it.copyTo(out) }
+                return
+            }
+        }
+        sourceOf(item).download(item, out, onBytes)
     }
 
     fun cancelTransfer() {
@@ -976,7 +1081,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         fun values(dir: String) = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(item.name))
             put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/JustPhotoViewer")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/DriveViewer")
             put(MediaStore.MediaColumns.DATE_TAKEN, item.takenAt)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -986,7 +1091,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
             ?: resolver.insert(MediaStore.Downloads.getContentUri(volume), values(Environment.DIRECTORY_DOWNLOADS))
             ?: throw IOException("Couldn't create a file on this phone.")
         try {
-            (resolver.openOutputStream(uri) ?: throw IOException("Couldn't write to this phone.")).use { sourceOf(item).download(item, it, onBytes) }
+            (resolver.openOutputStream(uri) ?: throw IOException("Couldn't write to this phone.")).use { copyOriginal(item, it, onBytes) }
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Throwable) {
             resolver.delete(uri, null, null)
@@ -997,7 +1102,6 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun safeName(name: String) = name.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "photo" }
 
     private companion object {
-        const val STALE_MS = 60 * 60 * 1000L
         const val PUBLISH_MS = 1_500L
     }
 }

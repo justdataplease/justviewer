@@ -2,10 +2,11 @@
 
 package com.justdataplease.justviewer.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,11 +34,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
+internal fun NowPlaying(music: MusicState, song: Song, lyricsFirst: Boolean, collapse: () -> Unit) {
     val player = music.playback
     val tags = music.tags[song.file.key]
     var queue by remember { mutableStateOf(false) }
-    var lyrics by remember { mutableStateOf(false) }
+    // The button counts until the player is closed; the setting decides how it opens.
+    var showLyrics by remember { mutableStateOf(lyricsFirst) }
+    val lyrics = song.lyrics.takeIf { showLyrics }
+    // Kept here so turning the phone or a look at the cover doesn't lose the place.
+    val lines = remember(song.file.key) { LazyListState() }
+    val follow = remember(song.file.key) { mutableStateOf(true) }
     var position by remember(song.file.key) { mutableLongStateOf(player.position()) }
     LaunchedEffect(song.file.key) {
         while (true) {
@@ -55,9 +63,9 @@ internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
                     }
                 },
                 actions = {
-                    IconToggleButton(checked = lyrics && song.lyrics != null, enabled = song.lyrics != null,
-                        onCheckedChange = { lyrics = it }) {
-                        Icon(Icons.Filled.Lyrics, if (song.lyrics != null) "Lyrics" else "No lyrics")
+                    IconToggleButton(checked = lyrics != null, enabled = song.lyrics != null, onCheckedChange = { showLyrics = it }) {
+                        Icon(Icons.Filled.Lyrics, if (song.lyrics != null) "Lyrics" else "No lyrics",
+                            tint = if (lyrics != null) ColorSchemeAccent else LocalContentColor.current)
                     }
                     IconButton(onClick = { queue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Play queue") }
                 },
@@ -68,7 +76,10 @@ internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
             val wide = maxWidth > maxHeight
             val media: @Composable (Modifier) -> Unit = { modifier ->
                 Box(modifier.padding(20.dp), contentAlignment = Alignment.Center) {
-                    if (lyrics && song.lyrics != null) LyricsView(player, song.lyrics, position)
+                    if (lyrics != null) LyricsView(player, lyrics, position, lines, follow) {
+                        player.seek(it)
+                        position = it
+                    }
                     else Cover(music, song, Modifier.aspectRatio(1f))
                 }
             }
@@ -124,7 +135,6 @@ internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
             }
         }
     }
-    BackHandler(enabled = lyrics && song.lyrics != null) { lyrics = false }
     if (queue) ModalBottomSheet(onDismissRequest = { queue = false }) {
         Text("Play queue", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.titleLarge)
         LazyColumn(state = rememberLazyListState(initialFirstVisibleItemIndex = player.index)) {
@@ -136,7 +146,9 @@ internal fun NowPlaying(music: MusicState, song: Song, collapse: () -> Unit) {
 }
 
 @Composable
-private fun LyricsView(player: MusicPlayback, file: MusicFile, position: Long) {
+private fun LyricsView(
+    player: MusicPlayback, file: MusicFile, position: Long, state: LazyListState, following: MutableState<Boolean>, onSeek: (Long) -> Unit,
+) {
     var lines by remember(file) { mutableStateOf<List<LyricLine>?>(null) }
     var error by remember(file) { mutableStateOf(false) }
     LaunchedEffect(file) {
@@ -155,19 +167,39 @@ private fun LyricsView(player: MusicPlayback, file: MusicFile, position: Long) {
         text.isEmpty() -> Text("No lyrics in ${file.name}")
         else -> {
             val active = Lyrics.active(text, position)
-            val state = rememberLazyListState()
-            LaunchedEffect(active, file) {
-                if (active >= 0) state.animateScrollToItem((active - 1).coerceAtLeast(0))
+            val timed = text.first().start != null
+            val intro = timed && position < (text.first().start ?: 0)
+            // The list follows the song, but leaves the reader alone for a while after a drag.
+            val dragged by state.interactionSource.collectIsDraggedAsState()
+            var follow by following
+            LaunchedEffect(dragged) {
+                if (dragged) follow = false
+                else if (!follow) {
+                    delay(10_000)
+                    follow = true
+                }
             }
+            LaunchedEffect(active, intro, follow) {
+                if (follow && (active >= 0 || intro)) state.animateScrollToItem((active - 1).coerceAtLeast(0))
+            }
+            // Timed lyrics move by themselves, so nobody touches the screen. Plain ones are scrolled by hand.
+            KeepScreenOn(timed && player.playing)
             LazyColumn(Modifier.fillMaxSize(), state = state, horizontalAlignment = Alignment.CenterHorizontally) {
                 itemsIndexed(text) { index, line ->
+                    val tap = if (line.start == null) Modifier else Modifier.clickable {
+                        onSeek(line.start)
+                        follow = true
+                    }
+                    val now = if (index == active) Modifier.semantics { stateDescription = "Current line" } else Modifier
                     Text(line.text,
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = line.start != null) {
-                            line.start?.let(player::seek)
-                        }.padding(vertical = 9.dp),
+                        modifier = Modifier.fillMaxWidth().then(tap).then(now).padding(vertical = 9.dp),
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleLarge,
-                        color = if (index == active) ColorSchemeAccent else MaterialTheme.colorScheme.onSurfaceVariant)
+                        color = when {
+                            index == active -> ColorSchemeAccent
+                            line.start == null -> MaterialTheme.colorScheme.onSurface
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        })
                 }
             }
         }

@@ -4,6 +4,9 @@ import android.accounts.Account
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -41,7 +44,7 @@ class DriveAuth(private val context: Context, private val prefs: Prefs) {
     private val client = Identity.getAuthorizationClient(context)
     private val ownAuth = OwnClientAuth(context)
 
-    /** The person's own Google Cloud client; null signs in through JustPhotoViewer's project. */
+    /** The person's own Google Cloud client; null signs in through DriveViewer's project. */
     @Volatile var own: OwnClient? = prefs.ownClient
 
     /** The Google account in use, or null to let Google ask. */
@@ -55,7 +58,7 @@ class DriveAuth(private val context: Context, private val prefs: Prefs) {
     @Volatile var projects = false
 
     /** True once Google wants the user to confirm again; background calls then stop until they reconnect. */
-    @Volatile var needsConsent = false
+    var needsConsent by mutableStateOf(false)
         private set
 
     @Volatile private var token: String? = null
@@ -225,7 +228,7 @@ class DriveAuth(private val context: Context, private val prefs: Prefs) {
         CommonStatusCodes.CANCELED -> "Sign-in was cancelled."
         CommonStatusCodes.NETWORK_ERROR -> "No connection to Google. Check your internet and try again."
         CommonStatusCodes.DEVELOPER_ERROR ->
-            "This copy of JustPhotoViewer isn't registered with Google yet (error 10). Its Android OAuth client is missing in Google Cloud."
+            "This copy of DriveViewer isn't registered with Google yet (error 10). Its Android OAuth client is missing in Google Cloud."
         else -> e.message ?: "Google sign-in failed (${e.statusCode})."
     }
 

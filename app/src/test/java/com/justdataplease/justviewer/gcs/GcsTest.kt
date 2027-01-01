@@ -5,6 +5,7 @@ import com.justdataplease.justviewer.data.DriveFolder
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.data.IndexCodec
 import com.justdataplease.justviewer.data.LibraryIndex
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -115,7 +116,13 @@ class GcsTest {
     @Test fun readDetailsSurviveTheCache() {
         val m = Gcs.parseObject(JSONObject("""{"name":"a.jpg","contentType":"image/jpeg","timeCreated":"2024-05-01T10:20:30Z"}"""), "b-1")!!
             .copy(metadataRead = true, cameraModel = "X100V")
-        val index = LibraryIndex(FolderRef("gs://b-1/", "b-1"), true, listOf(m), mapOf("gs://b-1/" to DriveFolder("gs://b-1/", "b-1", null)), 1L)
+        val index = LibraryIndex(FolderRef("gs://b-1/", "b-1"), true, listOf(m), mapOf("gs://b-1/" to DriveFolder("gs://b-1/", "b-1", null)), 1L, "me 7")
         assertEquals(index, IndexCodec.decode(IndexCodec.encode(index)))
+        // A line per photo; libraries saved up to 0.6.1 have it all in one.
+        val lines = IndexCodec.encode(index).toList()
+        assertEquals(1 + index.items.size, lines.size)
+        val old = JSONObject(lines[0]).put("items", JSONArray(lines.drop(1).map { JSONObject(it) })).toString()
+        assertEquals(index, IndexCodec.decode(sequenceOf(old)))
+        assertNull(IndexCodec.decode(lines.take(2).map { it.dropLast(3) }.asSequence()))
     }
 }

@@ -82,6 +82,8 @@ data class LibraryIndex(
     val items: List<Media>,
     val folders: Map<String, DriveFolder>,
     val scannedAt: Long,
+    /** Where the next check goes on in Drive's list of changes; null when the folder has to be listed again. */
+    val cursor: String? = null,
 ) {
     /** A read still running, or one that stopped part-way, is dated 0: the next open reads the folder again. */
     val complete: Boolean get() = scannedAt > 0

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -143,7 +144,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     "Show photos from every folder inside it; subfolders also become albums",
                     vm.includeSubfolders, vm::changeIncludeSubfolders,
                 )
-                val scanned = vm.index?.takeIf { it.complete }?.scannedAt
+                val scanned = vm.index?.takeIf { it.complete }?.let { maxOf(it.scannedAt, vm.checkedAt) }
                 SettingRow(
                     Icons.Outlined.Photo,
                     when {
@@ -170,6 +171,9 @@ fun SettingsScreen(vm: AppViewModel) {
                 )
             }
 
+            SectionTitle("Music")
+            Panel { LyricsSwitch(vm) }
+
             if (!vm.demo) {
                 SectionTitle("Google access")
                 Panel {
@@ -189,7 +193,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     ) { vm.connect(Access.Storage) }
                     SettingRow(
                         Icons.Outlined.Key, "Your own Google Cloud project",
-                        if (vm.ownClient != null) "Signing in through your project, not JustPhotoViewer's" else "Sign in without giving JustPhotoViewer's project access",
+                        if (vm.ownClient != null) "Signing in through your project, not DriveViewer's" else "Sign in without giving DriveViewer's project access",
                         if (vm.ownClient != null) "Change" else "Set up",
                     ) { vm.push(Route.OwnProject) }
                     SettingRow(
@@ -228,7 +232,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     Icon(Icons.Outlined.Lock, null, tint = ColorSchemeAccent)
                     Spacer(Modifier.width(16.dp))
                     Text(
-                        "JustPhotoViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
+                        "DriveViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
                             "or deletes your files. Cloud photos and music go straight from Google to this phone.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -240,7 +244,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
             SectionTitle("About")
             Panel {
-                SettingRow(Icons.Outlined.CheckCircle, "JustPhotoViewer ${BuildConfig.VERSION_NAME}", "with ♥ by justdataplease.com", "Licenses") { licenses = true }
+                SettingRow(Icons.Outlined.CheckCircle, "DriveViewer ${BuildConfig.VERSION_NAME}", "with ♥ by justdataplease.com", "Licenses") { licenses = true }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -253,8 +257,8 @@ fun SettingsScreen(vm: AppViewModel) {
             Text(
                 when {
                     vm.demo -> "This also stops playback and clears the music library on this phone."
-                    vm.linkMode -> "JustPhotoViewer forgets the link and removes its cached libraries, music, thumbnails, favorites and archive from this phone."
-                    else -> "JustPhotoViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, music, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes."
+                    vm.linkMode -> "DriveViewer forgets the link and removes its cached libraries, music, thumbnails, favorites and archive from this phone."
+                    else -> "DriveViewer gives back its Google Drive and Cloud Storage access and removes recent folders, cached libraries, music, thumbnails, favorites and archive from this phone. Nothing in Drive or Cloud Storage changes."
                 },
             )
         },
@@ -335,6 +339,12 @@ private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checke
     }
 }
 
+@Composable
+internal fun LyricsSwitch(vm: AppViewModel) = SwitchRow(
+    Icons.Outlined.Lyrics, "Always show lyrics", "The player opens with the lyrics when a track has them. Off: with the cover",
+    vm.showLyrics, vm::changeShowLyrics,
+)
+
 /** First screen: connect Google Drive. */
 @Composable
 fun WelcomeScreen(vm: AppViewModel) {
@@ -346,7 +356,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             Spacer(Modifier.height(24.dp))
             BrandTile(76.dp)
             Spacer(Modifier.height(22.dp))
-            Text("JustPhotoViewer", style = MaterialTheme.typography.headlineLarge)
+            Text("DriveViewer", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.height(8.dp))
             Text(
                 "Browse your photos and play music by folder.",
@@ -357,7 +367,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             Spacer(Modifier.height(32.dp))
             Feature(Icons.Outlined.Folder, "Pick a folder or a bucket", "Any Google Drive folder or Cloud Storage path: its photos and videos fill a timeline, its subfolders become albums.")
             Feature(Icons.Outlined.LibraryMusic, "Play music by folder", "Use your device, Drive or Cloud Storage. Shuffle includes every subfolder.")
-            Feature(Icons.Outlined.Lock, "Read-only", "JustPhotoViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
+            Feature(Icons.Outlined.Lock, "Read-only", "DriveViewer never changes, moves or deletes anything in Drive or Cloud Storage.")
             Spacer(Modifier.height(32.dp))
             Button(
                 onClick = { vm.connect(Access.Drive) },
@@ -396,7 +406,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             }
             Spacer(Modifier.height(28.dp))
             Text(
-                "Rather not give JustPhotoViewer access?",
+                "Rather not give DriveViewer access?",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp),
@@ -416,7 +426,7 @@ fun WelcomeScreen(vm: AppViewModel) {
     }
 }
 
-/** One of the welcome screen's ways in without JustPhotoViewer's Google access. */
+/** One of the welcome screen's ways in without DriveViewer's Google access. */
 @Composable
 private fun OptionRow(icon: ImageVector, title: String, body: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {

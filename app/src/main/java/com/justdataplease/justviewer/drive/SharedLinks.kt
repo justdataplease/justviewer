@@ -19,7 +19,7 @@ object DriveLinks {
 }
 
 /**
- * Adds JustPhotoViewer's API key to Google Drive requests when Drive isn't signed in, so shared folders open without a
+ * Adds DriveViewer's API key to Google Drive requests when Drive isn't signed in, so shared folders open without a
  * Google account. Google only accepts the key for the Drive API and for this app's signing certificates, which the
  * X-Android-Package and X-Android-Cert headers name.
  */

@@ -35,6 +35,9 @@ interface MediaSource {
     /** Reads every photo and video under [root]. [onProgress] gets the library found so far, undated, after each page. */
     suspend fun scan(root: FolderRef, includeSubfolders: Boolean, onProgress: (soFar: LibraryIndex) -> Unit): LibraryIndex
 
+    /** [known] with only the changes since it was read, or null when the folder has to be listed again with [scan]. */
+    suspend fun update(known: LibraryIndex): LibraryIndex? = null
+
     /** The source's own full-text search, limited to photos and videos; returns file ids. */
     suspend fun contentSearch(text: String, root: FolderRef): Set<String>
 

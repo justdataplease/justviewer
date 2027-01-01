@@ -1,5 +1,6 @@
 package com.justdataplease.justviewer.data
 
+import com.justdataplease.justviewer.music.MusicLibrary
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -30,6 +31,26 @@ object GridLevels {
 }
 
 object Library {
+
+    /**
+     * The gallery without the covers in the [music] folder, when that folder lies inside the gallery's. A folder's
+     * pictures go only when every one of them is named like a cover, so photos kept beside the music stay.
+     */
+    fun withoutCovers(index: LibraryIndex, music: String?, favorites: Set<String> = emptySet()): LibraryIndex {
+        if (music == null || music == index.root.id || music !in index.folders) return index
+        val covers = HashSet<String>()
+        for ((folder, media) in index.items.groupBy { it.folderId }) {
+            val path = generateSequence(index.folders[folder]) { if (it.id == music) null else index.folders[it.parentId] }.take(32).toList()
+            if (path.lastOrNull()?.id != music) continue
+            val names = path.map { it.name }
+            val pictures = media.filter { !it.isVideo }
+            if (pictures.all { MusicLibrary.isCover(it.name, names) }) {
+                pictures.filter { it.camera == null && it.id !in favorites }.mapTo(covers) { it.id }
+            }
+        }
+        // Nothing but covers: better shown than an empty gallery.
+        return if (covers.isEmpty() || covers.size == index.items.size) index else index.copy(items = index.items.filter { it.id !in covers })
+    }
 
     fun newestFirst(items: List<Media>): List<Media> = items.sortedWith(compareByDescending<Media> { it.takenAt }.thenBy { it.name })
 

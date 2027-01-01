@@ -1,14 +1,16 @@
-# JustPhotoViewer
+# DriveViewer
 
 Your Google Drive and Google Cloud Storage photos in a fast, Google Photos-style gallery. Pick any Drive folder or Cloud
-Storage path; its photos and videos fill a timeline, and its subfolders become albums. JustPhotoViewer only reads. It never
+Storage path; its photos and videos fill a timeline, and its subfolders become albums. DriveViewer only reads. It never
 uploads, changes, moves or deletes anything in Drive or Cloud Storage.
 
 **Music** plays a separate folder from the device, Google Drive or Cloud Storage. The music folder and the photo
-gallery can be changed independently.
+gallery can be changed independently. When the music folder lies inside the gallery's folder, its album covers (`cover.jpg`,
+`folder.png`, `front.webp` or a picture named after its folder) stay out of the timeline and the albums. A folder that also
+holds other pictures, such as covers named after a track, keeps all of them.
 
-Called JustViewer until 0.3.0. The package (`com.justdataplease.justviewer`), this folder and the GitHub repository keep
-the old name so Google sign-in and updates keep working.
+Called JustViewer until 0.3.0 and JustPhotoViewer until 0.6.1. The package (`com.justdataplease.justviewer`), this folder
+and the GitHub repository keep the first name so Google sign-in and updates keep working.
 
 Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 
@@ -32,14 +34,26 @@ Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 The date taken comes from the camera's EXIF time, then from file names such as `IMG_20190714_152133.jpg`, then from
 Drive's created/modified dates.
 
-Cloud Storage keeps no photo metadata or thumbnails, so JustPhotoViewer makes its own:
+Cloud Storage keeps no photo metadata or thumbnails, so DriveViewer makes its own:
 
 - Grid previews come from the JPEG's embedded EXIF thumbnail (one 96 KB range read), otherwise from the original shrunk
   on the phone; videos show a frame a tenth of the way in. Previews stay in the image cache.
 - On Wi-Fi, a background pass reads each JPEG's first 96 KB once for its camera date, camera, settings and place
   (Settings → Read photo details). Until then dates come from file names, the upload's preserved file time
-  (`goog-reserved-file-mtime`) or the upload time. The library is cached on the phone and checked against Drive again after an hour or
-on pull to refresh.
+  (`goog-reserved-file-mtime`) or the upload time.
+
+## What a check loads
+
+The library stays on the phone and opens from there. The first read lists the whole folder. After that:
+
+- **Your own Drive folders and shared drives:** DriveViewer asks Drive only for the changes since the last check, one
+  small request when there are none. It does so when a folder is opened or you come back to the app, at most once a
+  minute. A folder that was moved in is listed by itself. The whole folder is listed again when you choose the open
+  folder once more in the picker, and once after the phone's time zone changes, as camera dates have no zone. When a
+  check for changes finds none, nothing is redrawn and only the time of the check is saved.
+- **Folders that others shared, shared links and Cloud Storage:** these have no dependable list of changes, so the folder
+  is listed again after an hour or on pull to refresh. Previews and details already on the phone stay.
+- Drive's thumbnail links last a few hours. A new one is fetched only for a picture that isn't on the phone yet.
 
 ## Music folders
 
@@ -58,12 +72,15 @@ When browsing cloud folders from the gallery, **Use this folder for music** work
 - Save a picture with the same base name as a track, or use `cover.jpg`, `folder.png` or `front.webp` for an album.
   Subfolders can inherit a parent cover. The player also reads embedded album art.
 - Put UTF-8 lyrics next to a track with the same base name, such as `01 Song.mp3` and `01 Song.lrc`.
-  The lyrics button supports LRC, SRT, WebVTT and plain TXT. Tap a timed line to seek.
-- Refresh checks for changed files. Tracks show filenames immediately. The app reads missing tags for visible tracks
+  LRC, SRT, WebVTT and plain TXT work. **Now playing** opens with the lyrics, and the button at the top switches
+  between lyrics and cover. To open with the cover, turn off **Always show lyrics** in Settings. Timed lyrics follow the song and keep the screen on. Scroll to read ahead, and they follow
+  again after ten seconds. Tap a timed line to seek.
+- Refresh checks for changed files, in Drive only for the changes (see *What a check loads*). A song keeps its tags and
+  its cached sound until the sound itself changes. Tracks show filenames immediately. The app reads missing tags for visible tracks
   in the background. A slow or unreadable track keeps its filename. For Drive and Cloud Storage, **Read cloud tags**
   uses up to 256 KiB of audio per visible track on unmetered connections. Disable it in the music folder menu
   to read cloud tags only during playback.
-- The app saves the index and tags. A 64 MiB image cache holds covers and a separate 512 MiB cache holds recently
+- The app saves the index and tags. A 128 MiB image cache holds covers and a separate 512 MiB cache holds recently
   streamed audio and lyrics.
   Android can reclaim cache space, and an uncached part of a track still needs a connection.
   **Change music folder → Forget folder and clear music cache** stops playback, releases device access and clears

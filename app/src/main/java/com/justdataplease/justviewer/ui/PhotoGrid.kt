@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +88,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import java.time.LocalDate
 
 /**
  * The Google Photos-style grid: date headers, pinch to change density, long-press and drag to select,
@@ -110,7 +112,7 @@ fun PhotoGrid(
     val byMonth = GridLevels.byMonth(level)
     val columns = GridLevels.columns[GridLevels.clamp(level)]
     // Built synchronously (and cached) so a hoisted grid state finds its rows when the screen comes back.
-    val entries = remember(items, byMonth) { EntryCache.get(items, byMonth) }
+    val entries = remember(items, byMonth, EntryCache.day) { EntryCache.get(items, byMonth) }
     val offset = if (top != null) 1 else 0
 
     // Back from the viewer: make sure the last photo seen is on screen.
@@ -266,8 +268,19 @@ fun PhotoGrid(
 }
 
 /** Remembers the last few row lists by list identity; the timeline's list object survives screen changes. */
-private object EntryCache {
+internal object EntryCache {
     private val cache = ArrayList<Triple<List<Media>, Boolean, List<GridEntry>>>()
+
+    /** The day the rows were made for, as they say "Today" and "Yesterday". */
+    var day: LocalDate by mutableStateOf(LocalDate.now())
+        private set
+
+    /** A new timeline with its rows, made off the main thread. Everything kept for the library before it goes. */
+    fun start(items: List<Media>, byMonth: Boolean, entries: List<GridEntry>) {
+        cache.clear()
+        cache += Triple(items, byMonth, entries)
+        day = LocalDate.now()
+    }
 
     fun get(items: List<Media>, byMonth: Boolean): List<GridEntry> {
         cache.firstOrNull { it.first === items && it.second == byMonth }?.let { return it.third }
@@ -374,7 +387,8 @@ fun MediaCell(
     val context = LocalContext.current
     val inset by animateDpAsState(if (selected) 10.dp else 0.dp, label = "inset")
     val corner by animateDpAsState(if (selected) 14.dp else 0.dp, label = "corner")
-    val request = remember(item.id, item.modifiedAt, px) { MediaImages.thumb(context, item, px) }
+    // A new read brings new thumbnail links; the old ones stop working after some hours.
+    val request = remember(item.id, item.modifiedAt, item.thumbnailLink, px) { MediaImages.thumb(context, item, px) }
     Box(
         Modifier
             .aspectRatio(1f)
@@ -421,8 +435,9 @@ fun MediaCell(
 
 @Composable
 private fun FastScroller(state: LazyGridState, label: (Int) -> String?, onScrollTo: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val info = state.layoutInfo
-    val total = info.totalItemsCount
+    // The layout changes with every scrolled frame, these numbers hardly ever.
+    val counts by remember(state) { derivedStateOf { state.layoutInfo.let { it.totalItemsCount to it.visibleItemsInfo.size } } }
+    val (total, shown) = counts
     if (total < 60) return
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -432,7 +447,7 @@ private fun FastScroller(state: LazyGridState, label: (Int) -> String?, onScroll
         animationSpec = if (visible) tween(150) else tween(500, delayMillis = 1200),
         label = "scroller",
     )
-    val span = (total - info.visibleItemsInfo.size).coerceAtLeast(1)
+    val span = (total - shown).coerceAtLeast(1)
     val fraction = if (dragging) dragFraction else (state.firstVisibleItemIndex.toFloat() / span).coerceIn(0f, 1f)
     BoxWithConstraints(modifier.fillMaxHeight().width(140.dp)) {
         val density = LocalDensity.current
@@ -490,7 +505,7 @@ fun MemoriesRow(memories: List<Memory>, onOpen: (Memory) -> Unit) {
         ) {
             items(memories, key = { it.yearsAgo }) { memory ->
                 val cover = memory.items.first()
-                val request = remember(cover.id) { MediaImages.thumb(context, cover, 384) }
+                val request = remember(cover) { MediaImages.thumb(context, cover, 384) }
                 Box(
                     Modifier
                         .size(width = 112.dp, height = 150.dp)

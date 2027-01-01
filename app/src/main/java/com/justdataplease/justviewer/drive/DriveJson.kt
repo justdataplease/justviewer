@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 /** Drive API v3 field lists, queries and response parsing. */
 object DriveJson {
+    const val API = "https://www.googleapis.com/drive/v3"
     const val FOLDER_MIME = "application/vnd.google-apps.folder"
     const val MEDIA_TYPES = "(mimeType contains 'image/' or mimeType contains 'video/')"
     const val MEDIA_FIELDS = "id,name,mimeType,parents,driveId,createdTime,modifiedTime,size,thumbnailLink,webViewLink,description," +
@@ -68,10 +69,10 @@ object DriveJson {
         val message = error?.optString("message").orEmpty()
         return when {
             reason == "accessNotConfigured" || "SERVICE_DISABLED" in (body ?: "") || "has not been used in project" in message ->
-                "The Google Drive API isn't switched on for JustPhotoViewer's Google Cloud project yet."
+                "The Google Drive API isn't switched on for DriveViewer's Google Cloud project yet."
             code == 401 -> "Google Drive access has expired. Reconnect your account."
             reason == "insufficientPermissions" || reason == "insufficientFilePermissions" ->
-                "JustPhotoViewer doesn't have permission to read this Drive folder."
+                "DriveViewer doesn't have permission to read this Drive folder."
             code == 404 -> "This folder is no longer available in Google Drive."
             code == 429 || reason.contains("rateLimitExceeded", ignoreCase = true) -> "Google Drive is busy. Try again in a minute."
             // Drive's own failures say only "Internal Error" or "Backend Error".

@@ -1,7 +1,10 @@
 package com.justdataplease.justviewer.data
 
 import android.content.Context
+import android.util.AtomicFile
 import androidx.core.content.edit
+import androidx.core.util.readText
+import androidx.core.util.writeText
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -77,6 +80,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("music_details", true)
         set(value) = sp.edit { putBoolean("music_details", value) }
 
+    /** Now playing opens with the lyrics, for tracks that have them, and not with the cover. */
+    var showLyrics: Boolean
+        get() = sp.getBoolean("music_lyrics", true)
+        set(value) = sp.edit { putBoolean("music_lyrics", value) }
+
     /** Recently opened folders, newest first. */
     var recentFolders: List<FolderRef>
         get() = runCatching {
@@ -100,12 +108,14 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("archived", emptySet()).orEmpty().toSet()
         set(value) = sp.edit().putStringSet("archived", value).apply()
 
-    /** Forgets the account and its library; the grid size and the own Google Cloud client stay. */
+    /** Forgets the account and its library; the grid size, the lyrics switch and the own Google Cloud client stay. */
     fun clearAccount() {
         val keep = gridLevel
+        val lyrics = showLyrics
         val client = ownClient
         sp.edit().clear().apply()
         gridLevel = keep
+        showLyrics = lyrics
         ownClient = client
     }
 
@@ -122,23 +132,71 @@ class IndexStore(context: Context) {
 
     private fun file(folderId: String) = File(dir, folderId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
 
-    fun load(folderId: String): LibraryIndex? = file(folderId).takeIf { it.exists() }?.let { IndexCodec.decode(it.readText()) }
+    private fun lastCheck(folderId: String) = LastCheck(File(dir, file(folderId).name + ".check"))
 
-    fun save(index: LibraryIndex) {
+    fun load(folderId: String): LibraryIndex? {
+        val index = file(folderId).takeIf { it.exists() }?.useLines { IndexCodec.decode(it) } ?: return null
+        val (at, cursor) = lastCheck(folderId).since(index.scannedAt) ?: return index
+        return index.copy(scannedAt = at, cursor = cursor)
+    }
+
+    /** The library that couldn't be written, on a full phone for one: its check must not be dated newer than the file. */
+    private var unwritten: String? = null
+
+    /** For a check that found the library as it was. */
+    @Synchronized fun saveCheck(index: LibraryIndex) =
+        if (unwritten == index.root.id) save(index) else lastCheck(index.root.id).save(index.scannedAt, index.cursor)
+
+    @Synchronized fun save(index: LibraryIndex) {
+        unwritten = index.root.id
         val target = file(index.root.id)
         val tmp = File(dir, target.name + ".tmp")
-        tmp.writeText(IndexCodec.encode(index))
+        tmp.bufferedWriter().use { out -> IndexCodec.encode(index).forEach { out.appendLine(it) } }
         if (!tmp.renameTo(target)) {
             target.delete()
-            tmp.renameTo(target)
+            if (!tmp.renameTo(target)) return
         }
+        unwritten = null
     }
 
     fun delete(folderId: String) {
         file(folderId).delete()
+        lastCheck(folderId).delete()
     }
 
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
     }
+}
+
+/** How old a library may be before it's checked: a check for changes is one small request, a whole read isn't. */
+fun maxAge(cursor: String?) = if (cursor != null) 60_000L else STALE_MS
+const val STALE_MS = 60 * 60 * 1000L
+private const val RETRY_MS = 10 * 60 * 1000L
+
+/**
+ * Whether a library read at [at] should be checked on coming back to it, when the last try was at [tried]. After a failed
+ * check the next one comes sooner than after a good one; a folder Drive only reads in part (0) isn't read all the time.
+ */
+fun isDue(at: Long, cursor: String?, tried: Long): Boolean {
+    val now = System.currentTimeMillis()
+    return now - at > maxAge(cursor) && now - tried > if (at > 0) minOf(maxAge(cursor), RETRY_MS) else STALE_MS
+}
+
+/**
+ * When a saved library was last checked and where the next check goes on. A check without news writes these few bytes,
+ * not the whole library.
+ */
+class LastCheck(file: File) {
+    private val saved = AtomicFile(file)
+
+    fun save(at: Long, cursor: String?) = saved.writeText("$at\n${cursor.orEmpty()}")
+
+    /** The last check's time and cursor, if it came after the library was written at [at]; one read in part (0) has none. */
+    fun since(at: Long): Pair<Long, String?>? = runCatching {
+        val (time, cursor) = saved.readText().split('\n')
+        (time.toLong() to cursor.ifEmpty { null }).takeIf { at > 0 && it.first > at }
+    }.getOrNull()
+
+    fun delete() = saved.delete()
 }

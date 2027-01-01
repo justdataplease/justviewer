@@ -29,7 +29,9 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import coil.ImageLoader
 import coil.disk.DiskCache
+import coil.intercept.Interceptor
 import coil.memory.MemoryCache
+import coil.request.ImageResult
 import com.justdataplease.justviewer.services
 import com.justdataplease.justviewer.MainActivity
 import kotlinx.coroutines.MainScope
@@ -37,9 +39,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Dispatcher
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Only network requests go through the bounded audio cache. Documents stay in their original location. */
@@ -50,8 +56,19 @@ class MusicSources(private val context: Context) {
             .okHttpClient(context.services.http)
             .respectCacheHeaders(false)
             .memoryCache { MemoryCache.Builder(context).maxSizeBytes(16 * 1024 * 1024).build() }
-            .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("covers")).maxSizeBytes(64L * 1024 * 1024).build() }
+            .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("covers")).maxSizeBytes(128L * 1024 * 1024).build() }
+            .components { add(OneCoverAtATime()) }
             .build()
+    }
+
+    /** The rows of an album ask for the same cover together: the first one loads it, the others find it in memory. */
+    private class OneCoverAtATime : Interceptor {
+        private val loading = ConcurrentHashMap<MemoryCache.Key, Mutex>()
+
+        override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+            val key = chain.request.memoryCacheKey ?: return chain.proceed(chain.request)
+            return loading.getOrPut(key) { Mutex() }.withLock { chain.proceed(chain.request) }
+        }
     }
 
     private val cache by lazy {
@@ -59,8 +76,10 @@ class MusicSources(private val context: Context) {
             StandaloneDatabaseProvider(context))
     }
     val factory by lazy {
+        // Its own request queue: a folder scan or a filling grid doesn't hold up the next track.
+        val http = context.services.http.newBuilder().dispatcher(Dispatcher()).build()
         val network = CacheDataSource.Factory().setCache(cache)
-            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(context.services.http))
+            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(http))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         DefaultDataSource.Factory(context, network)
     }
@@ -128,7 +147,12 @@ class MusicPlayback(private val context: Context, private val music: MusicState,
     private var startMs = 0L
 
     fun restore(saved: SavedQueue?) {
-        if (player != null || buffering) return
+        if (player != null || buffering) {
+            // Lyrics and covers added since the queue was made reach it with a refresh.
+            val fresh = saved?.songs.orEmpty().associateBy { it.file.key }
+            queue = queue.map { fresh[it.file.key] ?: it }
+            return
+        }
         queue = saved?.songs.orEmpty()
         index = saved?.index ?: 0
         startMs = saved?.position ?: 0L
@@ -170,6 +194,8 @@ class MusicPlayback(private val context: Context, private val music: MusicState,
                     .setArtist(tags?.artist).setAlbumTitle(tags?.album).build()).build()
         }
         exo.repeatMode = repeatMode
+        // Keeps the processor awake, and the Wi-Fi only for songs that come over it. A queue has one source.
+        exo.setWakeMode(if (queue[index].file.id.startsWith("content://")) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
         exo.setMediaItems(items, index, startMs)
         exo.prepare()
         exo.play()
@@ -302,7 +328,6 @@ class MusicService : MediaSessionService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(playback.sources.factory))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         val open = Intent(this, MainActivity::class.java).setAction(OPEN_MUSIC)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
