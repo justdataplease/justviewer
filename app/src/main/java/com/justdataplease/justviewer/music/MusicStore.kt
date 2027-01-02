@@ -11,11 +11,20 @@ import com.justdataplease.justviewer.data.LastCheck
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 /** The music root and tags are independent of the gallery and its subfolder switch. */
 class MusicStore(context: Context) {
-    private val saved = AtomicFile(File(context.filesDir, "music.json"))
-    private val lastCheck = LastCheck(File(context.filesDir, "music.check"))
+    private val dir = File(context.filesDir, "music").apply { mkdirs() }
+
+    // Ids can be longer than a file name may be: a folder on the phone has its whole path in it.
+    private fun name(folderId: String) = UUID.nameUUIDFromBytes(folderId.toByteArray()).toString()
+    private fun saved(folderId: String) = File(dir, name(folderId) + ".json")
+    private fun lastCheck(folderId: String) = LastCheck(File(dir, name(folderId) + ".check"))
+
+    /** Up to 0.8.0 there was one list, for the folder that is open. */
+    private val single = File(context.filesDir, "music.json")
+    private val singleCheck = File(context.filesDir, "music.check")
     private val tags = context.getSharedPreferences("song_tags", Context.MODE_PRIVATE)
     private val order = context.getSharedPreferences("music_queue", Context.MODE_PRIVATE)
     private val cursor = context.getSharedPreferences("music_position", Context.MODE_PRIVATE)
@@ -39,22 +48,38 @@ class MusicStore(context: Context) {
         cursor.edit { clear() }
     }
 
-    @Synchronized fun load(): MusicIndex? {
-        val index = runCatching { MusicCodec.decode(saved.readText()) }.getOrNull() ?: return null
-        val (at, cursor) = lastCheck.since(index.scannedAt) ?: return index
+    @Synchronized fun load(folderId: String): MusicIndex? {
+        if (single.exists()) {
+            runCatching { MusicCodec.decode(AtomicFile(single).readText()).root.id }.onSuccess { owner ->
+                single.renameTo(saved(owner))
+                singleCheck.renameTo(File(dir, name(owner) + ".check"))
+            }
+            single.delete()
+            singleCheck.delete()
+        }
+        val index = runCatching { MusicCodec.decode(AtomicFile(saved(folderId)).readText()) }.getOrNull() ?: return null
+        if (index.root.id != folderId) return null
+        val (at, cursor) = lastCheck(folderId).since(index.scannedAt) ?: return index
         return index.copy(scannedAt = at, cursor = cursor)
     }
 
     /** See [com.justdataplease.justviewer.data.IndexStore]. */
-    private var unwritten = false
+    private var unwritten: String? = null
 
     /** For a check that found the music as it was. */
-    @Synchronized fun saveCheck(index: MusicIndex) = if (unwritten) save(index) else lastCheck.save(index.scannedAt, index.cursor)
+    @Synchronized fun saveCheck(index: MusicIndex) =
+        if (unwritten == index.root.id) save(index) else lastCheck(index.root.id).save(index.scannedAt, index.cursor)
 
     @Synchronized fun save(index: MusicIndex) {
-        unwritten = true
-        saved.writeText(MusicCodec.encode(index))
-        unwritten = false
+        unwritten = index.root.id
+        AtomicFile(saved(index.root.id)).writeText(MusicCodec.encode(index))
+        unwritten = null
+    }
+
+    /** A folder that left the recent list; its tags stay, as its songs can be in another folder too. */
+    @Synchronized fun delete(folderId: String) {
+        AtomicFile(saved(folderId)).delete()
+        lastCheck(folderId).delete()
     }
 
     fun readTags(index: MusicIndex): Map<String, Tags> = buildMap {
@@ -69,8 +94,9 @@ class MusicStore(context: Context) {
     }
 
     @Synchronized fun clear() {
-        saved.delete()
-        lastCheck.delete()
+        dir.listFiles()?.forEach { it.delete() }
+        single.delete()
+        singleCheck.delete()
         tags.edit { clear() }
     }
 }

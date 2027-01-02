@@ -2,6 +2,7 @@
 
 package com.justdataplease.justviewer.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
@@ -18,22 +19,33 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import com.justdataplease.justviewer.AppViewModel
+import com.justdataplease.justviewer.R
 import com.justdataplease.justviewer.music.LyricLine
 import com.justdataplease.justviewer.music.Lyrics
+import com.justdataplease.justviewer.music.LyricsIn
+import com.justdataplease.justviewer.music.LyricsTranslator
 import com.justdataplease.justviewer.music.MusicFile
-import com.justdataplease.justviewer.music.MusicPlayback
 import com.justdataplease.justviewer.music.MusicState
+import com.justdataplease.justviewer.music.Translated
+import com.justdataplease.justviewer.online
+import com.justdataplease.justviewer.unmetered
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 @Composable
-internal fun NowPlaying(music: MusicState, lyricsFirst: Boolean, collapse: () -> Unit) {
+internal fun NowPlaying(vm: AppViewModel, collapse: () -> Unit) {
+    val music = vm.music
     val player = music.playback
     val song = player.current
     if (song == null) {
@@ -44,7 +56,7 @@ internal fun NowPlaying(music: MusicState, lyricsFirst: Boolean, collapse: () ->
     val tags = music.tags[song.file.key]
     var queue by remember { mutableStateOf(false) }
     // The button counts until the player is closed; the setting decides how it opens.
-    var showLyrics by remember { mutableStateOf(lyricsFirst) }
+    var showLyrics by remember { mutableStateOf(vm.showLyrics) }
     val lyrics = song.lyrics.takeIf { showLyrics }
     // Kept here so turning the phone or a look at the cover doesn't lose the place.
     val lines = remember(song.file.key) { LazyListState() }
@@ -68,6 +80,7 @@ internal fun NowPlaying(music: MusicState, lyricsFirst: Boolean, collapse: () ->
                     }
                 },
                 actions = {
+                    if (lyrics != null) TranslateButton(vm)
                     IconToggleButton(checked = lyrics != null, enabled = song.lyrics != null, onCheckedChange = { showLyrics = it }) {
                         Icon(Icons.Filled.Lyrics, if (song.lyrics != null) "Lyrics" else "No lyrics",
                             tint = if (lyrics != null) ColorSchemeAccent else LocalContentColor.current)
@@ -81,7 +94,7 @@ internal fun NowPlaying(music: MusicState, lyricsFirst: Boolean, collapse: () ->
             val wide = maxWidth > maxHeight
             val media: @Composable (Modifier) -> Unit = { modifier ->
                 Box(modifier.padding(20.dp), contentAlignment = Alignment.Center) {
-                    if (lyrics != null) LyricsView(player, lyrics, position, lines, follow) {
+                    if (lyrics != null) LyricsView(music, lyrics, vm.lyricsIn, position, lines, follow) {
                         player.seek(it)
                         position = it
                     }
@@ -151,9 +164,34 @@ internal fun NowPlaying(music: MusicState, lyricsFirst: Boolean, collapse: () ->
 }
 
 @Composable
+private fun TranslateButton(vm: AppViewModel) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }) {
+            Icon(Icons.Filled.Translate, "Translate with Google", tint = if (vm.lyricsIn != null) ColorSchemeAccent else LocalContentColor.current)
+        }
+        TranslateMenu(vm, menu) { menu = false }
+    }
+}
+
+/** The languages lyrics can be read in; also in Settings. */
+@Composable
+internal fun TranslateMenu(vm: AppViewModel, open: Boolean, close: () -> Unit) = DropdownMenu(open, close) {
+    Text("Translate with Google", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    for (language in listOf(null) + LyricsIn.entries) DropdownMenuItem(
+        text = { Text(language?.label ?: "Off") },
+        trailingIcon = { if (vm.lyricsIn == language) Icon(Icons.Filled.Check, "Selected", tint = ColorSchemeAccent) },
+        onClick = { vm.changeLyricsIn(language); close() },
+    )
+}
+
+@Composable
 private fun LyricsView(
-    player: MusicPlayback, file: MusicFile, position: Long, state: LazyListState, following: MutableState<Boolean>, onSeek: (Long) -> Unit,
+    music: MusicState, file: MusicFile, language: LyricsIn?, position: Long,
+    state: LazyListState, following: MutableState<Boolean>, onSeek: (Long) -> Unit,
 ) {
+    val player = music.playback
     var lines by remember(file) { mutableStateOf<List<LyricLine>?>(null) }
     var error by remember(file) { mutableStateOf(false) }
     LaunchedEffect(file) {
@@ -166,6 +204,19 @@ private fun LyricsView(
         }
     }
     val text = lines
+    var translated by remember(file, language) { mutableStateOf<Translated?>(null) }
+    // Apart from it: the lines stay while another language of the song waits for its download.
+    var other by remember(file, language) { mutableStateOf(emptyMap<String, String>()) }
+    var tries by remember(file, language) { mutableIntStateOf(0) }
+    LaunchedEffect(file, language, text, tries) {
+        if (language == null || text.isNullOrEmpty()) return@LaunchedEffect
+        // The line being sung comes first.
+        val from = Lyrics.active(text, player.position()).coerceAtLeast(0)
+        music.translator.translate(file, text.drop(from) + text.take(from), language).collect {
+            translated = it
+            if (it is Translated.Ready) other += it.lines
+        }
+    }
     when {
         error -> Text("Couldn't read ${file.name}")
         text == null -> CircularProgressIndicator()
@@ -189,24 +240,65 @@ private fun LyricsView(
             }
             // Timed lyrics move by themselves, so nobody touches the screen. Plain ones are scrolled by hand.
             KeepScreenOn(timed && player.playing)
-            LazyColumn(Modifier.fillMaxSize(), state = state, horizontalAlignment = Alignment.CenterHorizontally) {
-                itemsIndexed(text) { index, line ->
-                    val tap = if (line.start == null) Modifier else Modifier.clickable {
-                        onSeek(line.start)
-                        follow = true
-                    }
-                    val now = if (index == active) Modifier.semantics { stateDescription = "Current line" } else Modifier
-                    Text(line.text,
-                        modifier = Modifier.fillMaxWidth().then(tap).then(now).padding(vertical = 9.dp),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = when {
+            Column {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state) {
+                    itemsIndexed(text) { index, line ->
+                        val tap = if (line.start == null) Modifier else Modifier.clickable {
+                            onSeek(line.start)
+                            follow = true
+                        }
+                        val now = if (index == active) Modifier.semantics { stateDescription = "Current line" } else Modifier
+                        val color = when {
                             index == active -> ColorSchemeAccent
                             line.start == null -> MaterialTheme.colorScheme.onSurface
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        })
+                        }
+                        Column(Modifier.fillMaxWidth().then(tap).then(now).padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(line.text, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge, color = color)
+                            val under = remember(line, other) { LyricsTranslator.under(line.text, other) }
+                            if (under != null && language != null) Text(under, textAlign = TextAlign.Center, color = color,
+                                style = MaterialTheme.typography.bodyLarge.copy(localeList = LocaleList(language.code)))
+                        }
+                    }
+                }
+                if (language != null) TranslationStatus(translated, other.isNotEmpty(), language) { needed ->
+                    music.translator.allow(needed)
+                    tries++
                 }
             }
         }
+    }
+}
+
+/** Under the lyrics: what the translation waits for, and whose it is once lines are [shown]. [again] gets the languages to download. */
+@Composable
+private fun TranslationStatus(state: Translated?, shown: Boolean, language: LyricsIn, again: (List<String>) -> Unit) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (state !is Translated.Ready || !shown) Row(Modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            @Composable fun Say(text: String, modifier: Modifier = Modifier) =
+                Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when (state) {
+                null, Translated.Working -> Say("Translating…")
+                is Translated.Downloading -> {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = ColorSchemeAccent)
+                    Spacer(Modifier.width(10.dp))
+                    Say(state.waitingFor?.let { "The download waits for $it…" } ?: "Downloading the language…")
+                }
+                is Translated.Needs -> {
+                    val names = state.languages.joinToString(" and ") { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) }
+                    val data = if (context.online && !context.unmetered) " You're on mobile data." else ""
+                    Say("Needs $names, a one-time download of about ${state.languages.size * 35} MB.$data", Modifier.weight(1f))
+                    TextButton(onClick = { again(state.languages) }) { Text("Download", color = ColorSchemeAccent) }
+                }
+                Translated.Unsupported -> Say("Google can't translate the language of these lyrics.")
+                Translated.Failed -> {
+                    Say("Couldn't translate these lyrics.", Modifier.weight(1f))
+                    TextButton(onClick = { again(emptyList()) }) { Text("Try again", color = ColorSchemeAccent) }
+                }
+                is Translated.Ready -> Say("These lyrics are already in ${language.name}.")
+            }
+        }
+        if (shown) Image(painterResource(R.drawable.google_translate), "Powered by Google Translate", Modifier.padding(vertical = 8.dp))
     }
 }

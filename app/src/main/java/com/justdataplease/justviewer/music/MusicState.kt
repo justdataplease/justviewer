@@ -31,6 +31,7 @@ class MusicState(private val context: Context, private val services: Services) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = MusicStore(context)
     val playback = MusicPlayback(context, this, store)
+    val translator = LyricsTranslator(context, services.prefs)
     val tags = mutableStateMapOf<String, Tags>()
     var root by mutableStateOf(services.prefs.musicFolder)
         private set
@@ -44,9 +45,14 @@ class MusicState(private val context: Context, private val services: Services) {
         private set
     var error by mutableStateOf<String?>(null)
         private set
+
+    /** Folders opened lately, newest first. Each keeps its list on the phone, so going back to one only asks for changes. */
+    var recent by mutableStateOf(services.prefs.recentMusic ?: listOfNotNull(root))
+        private set
     private var scan: Job? = null
     /** The music on screen with its newest check; [library] stays the same object while nothing changes. */
-    private var checked: MusicIndex? = null
+    private var checked by mutableStateOf<MusicIndex?>(null)
+    val checkedAt get() = checked?.scannedAt ?: 0L
     private var tried = 0L
     private val tagReader = TagReader()
     private var cover: Job? = null
@@ -63,34 +69,52 @@ class MusicState(private val context: Context, private val services: Services) {
 
     fun refresh() { root?.let { read(it, cached = false) } }
 
-    fun selectTree(uri: Uri) {
-        try {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            choose(FolderRef(uri.toString(), "Music"))
-        } catch (_: SecurityException) {
-            error = "Can't keep access to this folder. Choose it again in Files."
+    /** A folder picked on the phone, with lasting access to it. */
+    fun device(uri: Uri): FolderRef? = try {
+        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // The address only hints at the name; a folder that was read before has its own.
+        (recent + listOfNotNull(root)).find { it.id == uri.toString() } ?: FolderRef(uri.toString(), uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifEmpty { null } ?: "Music")
+    } catch (_: SecurityException) {
+        error = "Can't keep access to this folder. Choose it again in Files."
+        null
+    }
+
+    /** Sets the open folder and the recent ones; a folder that is neither any more leaves the phone. */
+    private fun keep(open: FolderRef?, folders: List<FolderRef>) {
+        val gone = (recent + listOfNotNull(root)).distinctBy { it.id }.filter { old -> old.id != open?.id && folders.none { it.id == old.id } }
+        root = open
+        recent = folders
+        services.prefs.musicFolder = open
+        services.prefs.recentMusic = folders
+        for (folder in gone) {
+            if (folder.isDevice) runCatching {
+                context.contentResolver.releasePersistableUriPermission(folder.id.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            scope.launch(Dispatchers.IO) { store.delete(folder.id) }
         }
     }
 
-    private fun releaseTree(ref: FolderRef?) {
-        if (ref?.id?.startsWith("content://") == true) runCatching {
-            context.contentResolver.releasePersistableUriPermission(ref.id.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+    private fun close() {
+        scan?.cancel()
+        cover?.cancel()
+        playback.stop()
+        tags.clear()
+        library = null
+        checked = null
+        scanning = false
+        error = null
     }
 
+    /** As in the gallery: another folder opens from the phone and is checked for changes; the open one is read in full again. */
     fun choose(folder: FolderRef) {
-        if (root?.id != folder.id) {
-            cover?.cancel()
-            playback.stop()
-            releaseTree(root)
-            tags.clear()
-            library = null
-            checked = null
-        }
-        root = folder
-        services.prefs.musicFolder = folder
-        read(folder, cached = false, whole = true)
+        val again = root?.id == folder.id
+        if (!again) close()
+        keep(folder, (listOf(folder) + recent.filter { it.id != folder.id }).take(6))
+        read(folder, cached = !again, whole = again)
     }
+
+    /** Off the recent list. The open folder stays open and only leaves the list. */
+    fun forgetFolder(folder: FolderRef) = keep(root, recent.filter { it.id != folder.id })
 
     /** With [cached], what was read before is enough while it isn't old. Drive is only asked for changes, unless the [whole] folder is wanted. */
     private fun read(folder: FolderRef, cached: Boolean, whole: Boolean = false) {
@@ -103,8 +127,7 @@ class MusicState(private val context: Context, private val services: Services) {
             try {
                 cleanup?.join()
                 val known = checked?.takeIf { it.root.id == folder.id }
-                    ?: withContext(Dispatchers.IO) { store.load()?.takeIf { it.root.id == folder.id } }?.also { display(it) }
-                val local = folder.id.startsWith("content://")
+                    ?: withContext(Dispatchers.IO) { store.load(folder.id) }?.also { display(it) }
                 if (known == null || !cached || System.currentTimeMillis() - known.scannedAt > maxAge(known.cursor)) {
                     val progress = { count: Int -> if (root?.id == folder.id) found = count }
                     val updated = if (whole || known?.cursor == null) null else withContext(Dispatchers.IO) { services.driveApi.updateMusic(known) }
@@ -112,7 +135,7 @@ class MusicState(private val context: Context, private val services: Services) {
                     if (updated == null && !whole && known?.cursor != null) checked = known.copy(cursor = null)
                     val fresh = updated ?: withContext(Dispatchers.IO) {
                         when {
-                            local -> scanLocal(context.contentResolver, folder.id.toUri(), progress)
+                            folder.isDevice -> scanLocal(context.contentResolver, folder.id.toUri(), progress)
                             folder.isGcs -> services.gcs.scanMusic(folder, progress)
                             else -> services.driveApi.scanMusic(folder, known, progress)
                         }
@@ -124,8 +147,7 @@ class MusicState(private val context: Context, private val services: Services) {
                         withContext(NonCancellable + Dispatchers.IO) { store.saveCheck(fresh) }
                     } else if (complete || before == 0L) { // One read in full isn't replaced by one that Drive only answered in part.
                         display(fresh)
-                        root = fresh.root
-                        services.prefs.musicFolder = fresh.root
+                        keep(fresh.root, recent.map { if (it.id == fresh.root.id) fresh.root else it })
                         withContext(NonCancellable + Dispatchers.IO) { store.save(fresh) }
                     }
                     if (!complete) error = "Google Drive couldn't read some folders. Retry later."
@@ -164,7 +186,7 @@ class MusicState(private val context: Context, private val services: Services) {
         val current = library ?: return
         val key = song.file.key
         if (key in tags) return
-        val local = current.root.id.startsWith("content://")
+        val local = current.root.isDevice
         if (!local && (!details || song.file.size <= 0)) return
         // Avoid starting requests for rows that only flash past during a fling.
         if (!local) delay(250)
@@ -196,6 +218,15 @@ class MusicState(private val context: Context, private val services: Services) {
         }
     }
 
+    /** For another Google account: folders on the phone have nothing to do with it and stay. */
+    fun forgetCloud() {
+        val open = root?.takeIf { it.isDevice }
+        val device = recent.filter { it.isDevice }
+        if (open == null && device.isEmpty()) return forget()
+        if (open == null) close()
+        keep(open, device)
+    }
+
     fun forget() {
         val previous = scan
         previous?.cancel()
@@ -205,9 +236,7 @@ class MusicState(private val context: Context, private val services: Services) {
         unsaved.clear()
         scanning = false
         playback.stop()
-        releaseTree(root)
-        root = null
-        services.prefs.musicFolder = null
+        keep(null, emptyList())
         tags.clear()
         library = null
         checked = null

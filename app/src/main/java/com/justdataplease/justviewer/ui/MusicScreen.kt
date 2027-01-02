@@ -9,7 +9,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +39,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.justdataplease.justviewer.AppViewModel
+import com.justdataplease.justviewer.MusicPlace
 import com.justdataplease.justviewer.Route
 import com.justdataplease.justviewer.data.FolderRef
 import com.justdataplease.justviewer.music.MusicLibrary
@@ -42,6 +48,7 @@ import com.justdataplease.justviewer.music.Song
 import com.justdataplease.justviewer.music.readEmbeddedCover
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.NumberFormat
 
 @Composable
 fun MusicScreen(vm: AppViewModel) {
@@ -49,138 +56,143 @@ fun MusicScreen(vm: AppViewModel) {
     val root = music.root
     val library = music.library
     val place = vm.musicPlace(root?.id)
-    val folder = library?.index?.folders[place.folder] ?: library?.index?.folders[root?.id]
-    val search = place.search
+    val device = rememberDevicePicker(vm)
     var choose by remember { mutableStateOf(false) }
-    var forget by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) music.selectTree(uri)
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { music.load() }
-    val inside = search != null || folder?.parentId != null
-    fun back() {
-        if (search != null) place.search = null else place.folder = folder?.parentId
-    }
-    BackHandler(enabled = inside) { back() }
-    val song = music.playback.current
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = { if (inside) IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!inside) {
-                            BrandTile(32.dp)
-                            Spacer(Modifier.width(16.dp))
-                        }
-                        Column {
-                            Text(folder?.name ?: root?.name ?: "Music", style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (root != null) {
-                                val source = when {
-                                    root.isGcs -> "Cloud Storage"
-                                    root.id.startsWith("content://") -> "On device"
-                                    else -> "Google Drive"
-                                }
-                                Text(source,
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                },
-                actions = {
-                    if (root != null) {
-                        if (library != null) IconButton(onClick = { place.search = if (search == null) "" else null }) {
-                            Icon(Icons.Outlined.Search, "Search music")
-                        }
-                        IconButton(onClick = music::refresh, enabled = !music.scanning) { Icon(Icons.Outlined.Refresh, "Refresh music") }
-                        IconButton(onClick = { choose = true }) { Icon(Icons.Outlined.FolderOpen, "Change music folder") }
-                    }
-                },
+    BackHandler(enabled = root != null && vm.musicTab != 0) { vm.openMusicTab(0) }
+    MusicScaffold(vm, topBar = {
+        Column {
+            SectionHeader(
+                vm, root, "Music", musicSummary(music), music.recent,
+                onOpen = vm::openMusicFolder, onForget = music::forgetFolder, onChoose = { choose = true },
             )
-        },
-        bottomBar = { if (song != null) MiniPlayer(music, song) { vm.push(Route.NowPlaying) } },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            if (music.scanning) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = ColorSchemeAccent)
-                // A quick check of music that's already here doesn't push the list down.
-                if (library == null || music.found > 0) Text(
-                    if (music.found == 0) "Reading music folders…" else "${music.found} tracks found",
-                    Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+            if (root != null) SectionTabs(listOf("Folders", "Albums", "Search"), vm.musicTab, vm::openMusicTab)
+        }
+    }) {
+        when {
+            root == null -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
+                Text("Choose a music folder", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(8.dp))
+                Text("Its subfolders become albums. Play all and Shuffle include them.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                music.error?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error) }
+                Spacer(Modifier.height(22.dp))
+                MusicSources(vm, device)
             }
-            music.error?.let {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(it, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                    if (root != null) {
-                        if (!root.id.startsWith("content://") && vm.signInExpired) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
-                        else TextButton(onClick = music::refresh) { Text("Retry") }
-                    }
-                }
-            }
-            if (root == null) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
-                    Text("Choose a music folder", style = MaterialTheme.typography.headlineSmall)
-                    Spacer(Modifier.height(8.dp))
-                    Text("Tap a folder to open it. Play all and Shuffle include its subfolders.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(22.dp))
-                    MusicSources(vm, { picker.launch(null) }, {})
-                }
-            } else if (library != null && folder != null) {
-                if (search != null) OutlinedTextField(
-                    value = search, onValueChange = { place.search = it }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    placeholder = { Text("Track, artist or album") },
-                    trailingIcon = { IconButton(onClick = { place.search = null }) { Icon(Icons.Outlined.Close, "Close search") } },
-                )
-                if (folder.parentId != null && search == null) {
-                    val path = remember(library, folder.id) { library.path(folder.id) }
-                    Breadcrumbs(path) { place.folder = path[it].id }
-                }
-                key(folder.id) {
-                    val query = search.orEmpty().trim()
-                    val state = place.positions.getOrPut("${folder.id} $query") { LazyListState() }
-                    MusicFolder(music, library, folder.id, query, state,
-                        onFolder = { place.search = null; place.folder = it }, onChoose = { choose = true }, onPlaying = { vm.push(Route.NowPlaying) })
-                }
-            }
+            library == null && music.error != null -> EmptyState(
+                Icons.Outlined.CloudOff, "Couldn't open this folder", music.error.orEmpty(),
+                musicRetry(vm), "Choose another folder" to { choose = true },
+            )
+            library == null -> EmptyState(
+                Icons.Outlined.LibraryMusic, "Reading “${root.name}”", "Tracks appear once the folder has been read.",
+                null, "Choose another folder" to { choose = true },
+            )
+            library.playlist(library.root.id).isEmpty() -> EmptyState(
+                Icons.Outlined.LibraryMusic, "No music here", "“${root.name}” and its subfolders hold no tracks.",
+                "Choose another folder" to { choose = true }, null,
+            )
+            vm.musicTab == 0 -> Refreshable(music.scanning, music::refresh) { FolderTracks(vm, library, library.root.id, place.list) }
+            vm.musicTab == 1 -> Refreshable(music.scanning, music::refresh) { Albums(vm, library, place.albums) }
+            else -> Search(vm, library, place)
         }
     }
-    if (choose) ModalBottomSheet(onDismissRequest = { choose = false }) {
-        Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
-            Text("Change music folder", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(14.dp))
-            MusicSources(vm, { picker.launch(null) }, { choose = false })
-            if (root != null && !root.id.startsWith("content://")) {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Read cloud tags", style = MaterialTheme.typography.titleSmall)
-                        Text("Read details for visible tracks on unmetered connections. Tags are also saved during playback.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    Switch(checked = music.details, onCheckedChange = music::changeDetails)
+    if (choose) MusicFolderSheet(vm, device) { choose = false }
+}
+
+/** One folder of the music, with the folders and tracks in it. */
+@Composable
+fun MusicFolderScreen(vm: AppViewModel, route: Route.MusicFolder) {
+    val music = vm.music
+    val library = music.library
+    val folder = library?.index?.folders?.get(route.id)
+    // Gone after a check: nothing to show here any more.
+    LaunchedEffect(library, folder) { if (library != null && folder == null) vm.toTop() }
+    MusicScaffold(vm, topBar = {
+        TopAppBar(
+            navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            title = {
+                Column {
+                    Text(folder?.name.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(countLabel(library?.playlist(route.id)?.size ?: 0),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            },
+        )
+    }) {
+        if (library != null && folder != null) {
+            val path = remember(library, route.id) { library.path(route.id) }
+            Breadcrumbs(path) { if (it < path.lastIndex) vm.musicUp(path[it].id) }
+            Refreshable(music.scanning, music::refresh) { FolderTracks(vm, library, route.id, route.list) }
+        }
+    }
+}
+
+/** What both have: how the check goes above the list and the small player below it. */
+@Composable
+private fun MusicScaffold(vm: AppViewModel, topBar: @Composable () -> Unit, content: @Composable () -> Unit) {
+    val music = vm.music
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { music.load() }
+    Scaffold(
+        topBar = topBar,
+        bottomBar = { music.playback.current?.let { MiniPlayer(music, it) { vm.push(Route.NowPlaying) } } },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            val error = music.error
+            when {
+                music.scanning && music.library == null -> ProgressLine(
+                    null, if (music.found > 0) "${countLabel(music.found)} found so far" else "Looking through the folder and its subfolders",
+                )
+                music.scanning -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = ColorSchemeAccent)
+                error != null && music.library != null -> musicRetry(vm).let { (label, retry) -> Banner(error, label, retry) }
             }
-            // Also in Settings, which people who only play music never see.
-            LyricsSwitch(vm)
-            TextButton(onClick = { choose = false; forget = true }) { Text("Forget folder and clear music cache") }
+            content()
+        }
+    }
+}
+
+private fun musicRetry(vm: AppViewModel): Pair<String, () -> Unit> =
+    if (vm.music.root?.isDevice == false && vm.signInExpired) "Reconnect" to vm::reconnect else "Try again" to vm.music::refresh
+
+private fun musicSummary(music: MusicState): String {
+    val library = music.library
+    return when {
+        music.root == null -> "No folder yet"
+        library == null -> if (music.scanning) "Reading the folder…" else "Not read yet"
+        music.scanning -> "Checking for new music…"
+        else -> countLabel(library.playlist(library.root.id).size)
+    }
+}
+
+/** Android's own folder picker, for music on the phone. */
+@Composable
+internal fun rememberDevicePicker(vm: AppViewModel): () -> Unit {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.music.device(uri)?.let(vm::openMusicFolder)
+    }
+    return { picker.launch(null) }
+}
+
+/** [device] comes from outside the sheet: the picker's answer arrives when the sheet is gone. */
+@Composable
+internal fun MusicFolderSheet(vm: AppViewModel, device: () -> Unit, close: () -> Unit) {
+    var forget by remember { mutableStateOf(false) }
+    if (forget) AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Forget all music folders?") },
+        text = { Text("Playback will stop. The saved music lists, tags, covers and cached audio will be removed from this phone. Your files stay where they are.") },
+        confirmButton = { TextButton(onClick = { close(); vm.forgetMusic() }) { Text("Forget") } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    ) else ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+            Text("Choose a music folder", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(14.dp))
+            MusicSources(vm, device, close)
+            if (vm.music.root != null) TextButton(onClick = { forget = true }) { Text("Forget all folders and clear the music cache") }
             Spacer(Modifier.height(12.dp))
         }
     }
-    if (forget) AlertDialog(
-        onDismissRequest = { forget = false },
-        title = { Text("Forget music folder?") },
-        text = { Text("Playback will stop. The saved music list, tags and cached audio will be removed from this phone. Your files stay where they are.") },
-        confirmButton = { TextButton(onClick = { forget = false; music.forget() }) { Text("Forget") } },
-        dismissButton = { TextButton(onClick = { forget = false }) { Text("Cancel") } },
-    )
 }
 
 @Composable
-private fun MusicSources(vm: AppViewModel, local: () -> Unit, close: () -> Unit) {
+private fun MusicSources(vm: AppViewModel, device: () -> Unit, close: () -> Unit = {}) {
     @Composable fun Choice(icon: ImageVector, label: String, onClick: () -> Unit) {
         Row(Modifier.fillMaxWidth().clickable { close(); onClick() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = ColorSchemeAccent)
@@ -190,39 +202,48 @@ private fun MusicSources(vm: AppViewModel, local: () -> Unit, close: () -> Unit)
     }
     Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Column {
-            Choice(Icons.Outlined.PhoneAndroid, "This device", local)
+            Choice(Icons.Outlined.PhoneAndroid, "This device", device)
             if (!vm.demo) {
                 Choice(Icons.Outlined.Folder, "Google Drive") { vm.push(Route.Picker(firstRun = false, music = true)) }
                 Choice(Icons.Outlined.Cloud, "Cloud Storage") { vm.push(Route.Picker(firstRun = false, cloudStorage = true, music = true)) }
             }
-            Choice(Icons.Outlined.Link, "Shared link") { vm.push(Route.SharedLink) }
+            Choice(Icons.Outlined.Link, "Shared link") { vm.push(Route.SharedLink(music = true)) }
         }
     }
     Spacer(Modifier.height(16.dp))
-    Text("The app remembers your folder and tags. It reads cloud tags on unmetered connections and caches up to 512 MB of streamed audio. Your files stay read-only.",
+    Text("The app remembers your folders and tags, and caches up to 512 MB of streamed audio. Your files stay read-only.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/** The subfolders and tracks right in folder [id]. Play all and Shuffle go through everything below it. */
 @Composable
-private fun MusicFolder(
-    music: MusicState, library: MusicLibrary, id: String, query: String, state: LazyListState,
-    onFolder: (String) -> Unit, onChoose: () -> Unit, onPlaying: () -> Unit,
-) {
+private fun FolderTracks(vm: AppViewModel, library: MusicLibrary, id: String, state: LazyListState) {
+    val tracks = library.tracks(id)
     val all = library.playlist(id)
-    val tracks = if (query.isBlank()) library.tracks(id) else all.filter {
-        val tags = music.tags[it.file.key]
-        listOfNotNull(it.file.name, tags?.title, tags?.artist, tags?.album).any { value -> value.contains(query, true) }
-    }
-    val queue = if (query.isBlank()) all else tracks
-    val folders = if (query.isBlank()) library.folders(id) else emptyList()
-    if (tracks.isEmpty() && folders.isEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Outlined.LibraryMusic, null, Modifier.size(56.dp), tint = ColorSchemeAccent)
-            Text(if (query.isBlank()) "No music here" else "No matching tracks", style = MaterialTheme.typography.titleMedium)
-            if (query.isBlank() && id == library.root.id) TextButton(onClick = onChoose) { Text("Choose another folder") }
-        }
+    if (all.isEmpty() && library.folders(id).isEmpty()) {
+        EmptyState(Icons.Outlined.LibraryMusic, "No music here", "This folder holds no tracks.", null, null)
         return
     }
+    TrackList(vm, tracks, all, "${countLabel(tracks.size)} in this folder", state) {
+        items(library.folders(id), key = { "folder:${it.id}" }) { child ->
+            val subfolders = library.folders(child.id).size
+            val direct = library.tracks(child.id).size
+            val subtitle = listOfNotNull(
+                if (subfolders > 0) "$subfolders folder${if (subfolders == 1) "" else "s"}" else null,
+                if (direct > 0) countLabel(direct) else null,
+            ).joinToString(" · ").ifEmpty { "No tracks" }
+            FolderRow(FolderRef(child.id, child.name), Icons.Outlined.Folder, subtitle) { vm.push(Route.MusicFolder(child.id)) }
+            HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+/** [queue] is what Play all plays: the [tracks] in the list, or more. */
+@Composable
+private fun TrackList(
+    vm: AppViewModel, tracks: List<Song>, queue: List<Song>, label: String, state: LazyListState, folders: LazyListScope.() -> Unit = {},
+) {
+    val music = vm.music
     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 16.dp)) {
         if (queue.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -238,36 +259,75 @@ private fun MusicFolder(
                     Text("Shuffle")
                 }
             }
-            if (queue.size > tracks.size) Text(
-                "${countLabel(queue.size)} including subfolders", Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
-        items(folders, key = { "folder:${it.id}" }) { child ->
-            val subfolders = library.folders(child.id).size
-            val direct = library.tracks(child.id).size
-            val subtitle = listOfNotNull(
-                if (subfolders > 0) "$subfolders folder${if (subfolders == 1) "" else "s"}" else null,
-                if (direct > 0) countLabel(direct) else null,
-            ).joinToString(" · ").ifEmpty { "No tracks" }
-            FolderRow(FolderRef(child.id, child.name), Icons.Outlined.Folder, subtitle) { onFolder(child.id) }
-            HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        }
+        folders()
         if (tracks.isNotEmpty()) item {
-            Text(countLabel(tracks.size) + if (query.isBlank()) " in this folder" else " found",
-                Modifier.padding(start = 18.dp, top = 14.dp, bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
+            Text(label, Modifier.padding(start = 18.dp, top = 14.dp, bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
         }
         itemsIndexed(tracks, key = { _, song -> song.file.key }) { i, song ->
-            LaunchedEffect(library, song.file.key, music.details) { music.readDetails(song) }
+            ReadDetails(music, song)
             SongRow(music, song) {
                 music.playback.play(tracks, i)
-                onPlaying()
+                vm.push(Route.NowPlaying)
             }
         }
     }
 }
 
-private fun countLabel(n: Int) = if (n == 1) "1 track" else "$n tracks"
+/** Tags and embedded cover of a track that is on screen. */
+@Composable
+private fun ReadDetails(music: MusicState, song: Song) =
+    LaunchedEffect(music.library, song.file.key, music.details) { music.readDetails(song) }
+
+@Composable
+private fun Albums(vm: AppViewModel, library: MusicLibrary, state: LazyGridState) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(150.dp),
+        state = state,
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(library.albums, key = { it.id }) { album ->
+            val tracks = library.tracks(album.id)
+            val song = tracks.first()
+            val path = remember(library, album.id) { library.path(album.id).drop(1).dropLast(1).joinToString(" / ") { it.name } }
+            // Only for the picture in the track itself; the card shows nothing else of its tags.
+            if (song.cover == null) ReadDetails(vm.music, song)
+            AlbumCard(
+                album.name, listOfNotNull(countLabel(tracks.size), path.ifEmpty { null }).joinToString(" · "),
+                // The music folder itself is the Folders tab.
+                onClick = { if (album.id == library.root.id) vm.openMusicTab(0) else vm.push(Route.MusicFolder(album.id)) },
+            ) { Cover(vm.music, song, it) }
+        }
+    }
+}
+
+@Composable
+private fun Search(vm: AppViewModel, library: MusicLibrary, place: MusicPlace) {
+    val music = vm.music
+    Column(Modifier.fillMaxSize()) {
+        SearchField(place.query, place::search, "Search your music")
+        if (place.query.isBlank()) {
+            val artists = remember(library, music.tags.size) {
+                music.tags.values.mapNotNull { it.artist }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(16).map { it.key }
+            }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                if (artists.isNotEmpty()) SuggestionGroup("Artists", artists.map { it to it }, place::search)
+                val folders = library.folders(library.root.id).take(16)
+                if (folders.isNotEmpty()) SuggestionGroup("Folders", folders.map { it.name to it.name }, place::search)
+                Spacer(Modifier.height(12.dp))
+            }
+            return@Column
+        }
+        val found = remember(library, place.query, music.tags.size) { library.search(place.query, music.tags) }
+        if (found.isEmpty()) EmptyState(Icons.Outlined.Search, "No matches", "Try a track, an artist, an album or a folder.", null, null)
+        else TrackList(vm, found, found, "${countLabel(found.size)} found", place.results)
+    }
+}
+
+private fun countLabel(n: Int) = if (n == 1) "1 track" else "${NumberFormat.getIntegerInstance().format(n)} tracks"
 
 @Composable
 internal fun SongRow(music: MusicState, song: Song, onClick: () -> Unit) {

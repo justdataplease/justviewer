@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.0 (versionCode 14), 2 January 2027
+
+Music looks and works like Images:
+
+- The folder's name at the top opens the last six music folders. Each keeps its list on the phone, so going back to one
+  shows it at once and only asks for changes.
+- Folders, Albums and Search are tabs. Albums shows every folder that holds tracks, with its cover. Search covers all of the
+  music, folder names included, and suggests artists and folders.
+- Pull down to check for new music. Errors show in the same banner as in Images, with the list still there.
+- Every folder is a screen of its own: Back returns to where you were, with its scrolling.
+- Settings open from Music too, also without an account, and have the music folder and its check.
+
+Lyrics in English or Greek:
+
+- **Translate with Google** in the player puts the translation under each line, starting from the one being sung.
+- It is free and made on the phone by Google's ML Kit: the lyrics are sent nowhere, and it works offline once a language is
+  downloaded (about 35 MB each, after asking). Settings has the same choice, and removes the languages.
+- Greek lyrics with σ at the end of their words are corrected before they are translated.
+- The translator makes the download larger: 21 MB, from 6 MB.
+
+Also:
+
+- The `.thumbnails` folder that Android makes no longer shows in Music.
+
 ## 0.8.0 (versionCode 13), 2 January 2027
 
 Two buttons at the bottom, **Images** and **Music**:

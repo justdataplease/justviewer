@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +81,7 @@ import com.justdataplease.justviewer.drive.Access
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 private const val PRIVACY_POLICY = "https://justdataplease.com/apps/justphotoviewer/privacy.html"
 
@@ -90,6 +93,8 @@ fun SettingsScreen(vm: AppViewModel) {
     var cacheBytes by remember { mutableLongStateOf(-1L) }
     var confirmDisconnect by remember { mutableStateOf(false) }
     var licenses by remember { mutableStateOf(false) }
+    var languages by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(Unit) { languages = runCatching { vm.music.translator.downloaded() }.getOrDefault(emptyList()) }
     LaunchedEffect(Unit) { cacheBytes = withContext(Dispatchers.IO) { context.imageLoader.diskCache?.size ?: 0L } }
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val name = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
@@ -110,13 +115,13 @@ fun SettingsScreen(vm: AppViewModel) {
                     Avatar(vm, 48.dp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(vm.user?.name?.ifBlank { null } ?: "Google account", style = MaterialTheme.typography.titleMedium)
-                        Text(vm.user?.email.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(vm.user?.name?.ifBlank { null } ?: if (vm.user == null) "Not signed in" else "Google account", style = MaterialTheme.typography.titleMedium)
+                        Text(vm.user?.email ?: "Sign in for photos and music in Google Drive", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (vm.linkMode) OutlinedButton(onClick = { vm.connect(Access.Drive) }, enabled = !vm.connecting, shape = ControlShape) {
+                    if (vm.linkMode || vm.user == null) OutlinedButton(onClick = { vm.connect(Access.Drive) }, enabled = !vm.connecting, shape = ControlShape) {
                         Text("Sign in")
                     } else if (!vm.demo) OutlinedButton(
                         onClick = {
@@ -124,20 +129,21 @@ fun SettingsScreen(vm: AppViewModel) {
                         },
                         shape = ControlShape,
                     ) { Text("Switch account") }
-                    OutlinedButton(onClick = { confirmDisconnect = true }, shape = ControlShape) {
+                    if (vm.user != null) OutlinedButton(onClick = { confirmDisconnect = true }, shape = ControlShape) {
                         Text(if (vm.demo) "Leave sample library" else if (vm.linkMode) "Leave link" else "Disconnect")
                     }
                 }
             }
 
-            SectionTitle("Library")
-            Panel {
-                val folder = vm.folder
+            val folder = vm.folder
+            vm.authError?.let { Text(it, Modifier.padding(start = 4.dp, top = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            if (vm.user != null) SectionTitle("Library")
+            if (vm.user != null) Panel {
                 SettingRow(
                     if (folder?.isGcs == true) Icons.Outlined.Cloud else Icons.Outlined.Folder,
                     if (folder?.isGcs == true) folder.id.removePrefix("gs://").trimEnd('/') else folder?.name ?: "No folder",
                     if (folder?.isGcs == true) "The Cloud Storage folder this gallery shows" else "The Drive folder this gallery shows",
-                    "Change",
+                    if (folder == null) "Choose" else "Change",
                 ) { vm.chooseFolder() }
                 SwitchRow(
                     Icons.Outlined.GridView, "Include subfolders",
@@ -145,18 +151,14 @@ fun SettingsScreen(vm: AppViewModel) {
                     vm.includeSubfolders, vm::changeIncludeSubfolders,
                 )
                 val scanned = vm.index?.takeIf { it.complete }?.let { maxOf(it.scannedAt, vm.checkedAt) }
-                SettingRow(
+                if (folder != null) SettingRow(
                     Icons.Outlined.Photo,
                     when {
                         vm.reading -> "Reading the folder…"
                         vm.scanning -> "Checking for new photos…"
                         else -> "Check for new photos"
                     },
-                    scanned?.let {
-                        // Under a minute, Android says "0 minutes ago".
-                        if (System.currentTimeMillis() - it < DateUtils.MINUTE_IN_MILLIS) "Last checked just now"
-                        else "Last checked " + DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-                    } ?: when {
+                    scanned?.let(::lastChecked) ?: when {
                         vm.reading -> "${java.text.NumberFormat.getIntegerInstance().format(vm.scanFound)} found so far"
                         vm.index != null -> "Only part of the folder was read"
                         else -> "Not read yet"
@@ -172,7 +174,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
 
             SectionTitle("Music")
-            Panel { LyricsSwitch(vm) }
+            Panel { MusicSettings(vm) }
 
             if (!vm.demo) {
                 SectionTitle("Google access")
@@ -200,7 +202,7 @@ fun SettingsScreen(vm: AppViewModel) {
                         Icons.Outlined.Link, "Shared link",
                         "Open a shared Drive folder or a public bucket, no sign-in",
                         "Open",
-                    ) { vm.push(Route.SharedLink) }
+                    ) { vm.push(Route.SharedLink()) }
                 }
             }
 
@@ -218,6 +220,16 @@ fun SettingsScreen(vm: AppViewModel) {
                         vm.message = "Thumbnail cache cleared"
                     }
                 }
+                if (languages.isNotEmpty()) SettingRow(
+                    Icons.Outlined.Translate, "Languages for lyrics",
+                    languages.joinToString { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) } + ", about ${languages.size * 45} MB",
+                    "Remove",
+                ) {
+                    scope.launch {
+                        runCatching { vm.music.translator.removeDownloaded() }
+                        languages = emptyList()
+                    }
+                }
                 Text(
                     "Favorites (${vm.favorites.size}) and Archive (${vm.archived.size}) are kept on this phone only.",
                     style = MaterialTheme.typography.bodySmall,
@@ -233,7 +245,8 @@ fun SettingsScreen(vm: AppViewModel) {
                     Spacer(Modifier.width(16.dp))
                     Text(
                         "DriveViewer asks Google only for read-only access to Drive and Cloud Storage, and for your Cloud project names. It never uploads, changes, moves " +
-                            "or deletes your files. Cloud photos and music go straight from Google to this phone.",
+                            "or deletes your files. Cloud photos and music go straight from Google to this phone. Lyrics are translated on the phone by Google's ML Kit, " +
+                            "which sends Google usage figures but never the lyrics.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -283,6 +296,7 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
                     "OkHttp" to "Apache License 2.0 · Square, Inc.",
                     "Kotlin and kotlinx.coroutines" to "Apache License 2.0 · JetBrains s.r.o.",
                     "Google Play services Auth" to "Android Software Development Kit License · Google",
+                    "ML Kit Translation and Language ID" to "ML Kit Terms of Service · Google",
                     "Albert Sans" to "SIL Open Font License 1.1 · The Albert Sans Project Authors",
                 ).forEach { (name, license) ->
                     Text(name, style = MaterialTheme.typography.titleSmall)
@@ -290,6 +304,13 @@ private fun LicensesDialog(onDismiss: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                 }
                 Text("Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Google Translate powers the translation of lyrics: https://cloud.google.com/translate\n\nTHIS SERVICE MAY CONTAIN TRANSLATIONS POWERED BY GOOGLE. " +
+                        "GOOGLE DISCLAIMS ALL WARRANTIES RELATED TO THE TRANSLATIONS, EXPRESS OR IMPLIED, INCLUDING ANY WARRANTIES OF ACCURACY, RELIABILITY, " +
+                        "AND ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Spacer(Modifier.height(10.dp))
                 Text(font, style = MaterialTheme.typography.bodySmall)
             }
@@ -339,11 +360,42 @@ private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checke
     }
 }
 
+/** Under a minute, Android says "0 minutes ago". */
+private fun lastChecked(at: Long): String =
+    if (System.currentTimeMillis() - at < DateUtils.MINUTE_IN_MILLIS) "Last checked just now"
+    else "Last checked " + DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+
 @Composable
-internal fun LyricsSwitch(vm: AppViewModel) = SwitchRow(
-    Icons.Outlined.Lyrics, "Always show lyrics", "The player opens with the lyrics when a track has them. Off: with the cover",
-    vm.showLyrics, vm::changeShowLyrics,
-)
+private fun MusicSettings(vm: AppViewModel) {
+    val music = vm.music
+    val folder = music.root
+    val device = rememberDevicePicker(vm)
+    var choose by remember { mutableStateOf(false) }
+    SettingRow(folder?.icon ?: Icons.Outlined.Folder, folder?.name ?: "No folder", "The folder your music is in", if (folder == null) "Choose" else "Change") { choose = true }
+    if (folder != null) SettingRow(
+        Icons.Outlined.LibraryMusic, if (music.scanning) "Checking for new music…" else "Check for new music",
+        // The list is only opened with Music, and so is the time of its last check.
+        if (music.checkedAt > 0) lastChecked(music.checkedAt) else "In “${folder.name}” and its subfolders",
+        if (music.scanning) null else "Check",
+    ) { music.refresh() }
+    if (folder != null && !folder.isDevice) SwitchRow(
+        Icons.Outlined.MusicNote, "Read track details", "Titles, artists and covers of the tracks on screen, on Wi-Fi. They're also read when a track plays",
+        music.details, music::changeDetails,
+    )
+    SwitchRow(
+        Icons.Outlined.Lyrics, "Always show lyrics", "The player opens with the lyrics when a track has them. Off: with the cover",
+        vm.showLyrics, vm::changeShowLyrics,
+    )
+    var languages by remember { mutableStateOf(false) }
+    Box {
+        SettingRow(
+            Icons.Outlined.Translate, "Translate lyrics with Google", "To English or Greek, under each line. It works on the phone itself, also offline",
+            vm.lyricsIn?.label ?: "Off",
+        ) { languages = true }
+        Box(Modifier.align(Alignment.BottomEnd)) { TranslateMenu(vm, languages) { languages = false } }
+    }
+    if (choose) MusicFolderSheet(vm, device) { choose = false }
+}
 
 /** First screen: connect Google Drive. */
 @Composable
@@ -413,7 +465,7 @@ fun WelcomeScreen(vm: AppViewModel) {
             )
             Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
                 Column {
-                    OptionRow(Icons.Outlined.Link, "Open a shared link", "Drive folder or public bucket, no sign-in") { vm.push(Route.SharedLink) }
+                    OptionRow(Icons.Outlined.Link, "Open a shared link", "Drive folder or public bucket, no sign-in") { vm.push(Route.SharedLink()) }
                     HorizontalDivider(Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     OptionRow(Icons.Outlined.Key, "Use your own Google Cloud project", "Access goes to your project, not ours") { vm.push(Route.OwnProject) }
                 }

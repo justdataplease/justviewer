@@ -72,6 +72,11 @@ class Prefs(context: Context) {
         get() = sp.getString("music_folder", null)?.let { decodeFolder(JSONObject(it)) }
         set(value) = sp.edit { putString("music_folder", value?.let { encodeFolder(it).toString() }) }
 
+    /** Recently opened music folders, newest first. Null before 0.9.0, which only knew the open one. */
+    var recentMusic: List<FolderRef>?
+        get() = if (sp.contains("recent_music")) folders("recent_music") else null
+        set(value) = putFolders("recent_music", value.orEmpty())
+
     /** The section used last, Music or Images. */
     var musicOpen: Boolean
         get() = sp.getBoolean("music_open", false)
@@ -82,6 +87,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("tab", 0)
         set(value) = sp.edit { putInt("tab", value) }
 
+    /** The tab used last inside Music. */
+    var musicTab: Int
+        get() = sp.getInt("music_tab", 0)
+        set(value) = sp.edit { putInt("music_tab", value) }
+
     var readMusicDetails: Boolean
         get() = sp.getBoolean("music_details", true)
         set(value) = sp.edit { putBoolean("music_details", value) }
@@ -91,12 +101,20 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("music_lyrics", true)
         set(value) = sp.edit { putBoolean("music_lyrics", value) }
 
+    /** The language lyrics are translated to ("en" or "el"), or null. */
+    var lyricsIn: String?
+        get() = sp.getString("lyrics_in", null)
+        set(value) = sp.edit { putString("lyrics_in", value) }
+
+    /** Languages for translations were downloaded at some point. */
+    var translationFiles: Boolean
+        get() = sp.getBoolean("translation_files", false)
+        set(value) = sp.edit { putBoolean("translation_files", value) }
+
     /** Recently opened folders, newest first. */
     var recentFolders: List<FolderRef>
-        get() = runCatching {
-            JSONArray(sp.getString("recent", "[]")).let { a -> (0 until a.length()).map { decodeFolder(a.getJSONObject(it)) } }
-        }.getOrDefault(emptyList())
-        set(value) = sp.edit().putString("recent", JSONArray().apply { value.forEach { put(encodeFolder(it)) } }.toString()).apply()
+        get() = folders("recent")
+        set(value) = putFolders("recent", value)
 
     var includeSubfolders: Boolean
         get() = sp.getBoolean("subfolders", true)
@@ -114,17 +132,26 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("archived", emptySet()).orEmpty().toSet()
         set(value) = sp.edit().putStringSet("archived", value).apply()
 
-    /** Forgets the account and its library; the grid size, the lyrics switch and the own Google Cloud client stay. */
+    /** Forgets the account and its library; the grid size, the lyrics settings and the own Google Cloud client stay. */
     fun clearAccount() {
         val keep = gridLevel
         val lyrics = showLyrics
+        val language = lyricsIn
+        val files = translationFiles
         val client = ownClient
         sp.edit().clear().apply()
         gridLevel = keep
         showLyrics = lyrics
+        lyricsIn = language
+        translationFiles = files
         ownClient = client
     }
 
+    private fun folders(key: String): List<FolderRef> = runCatching {
+        JSONArray(sp.getString(key, "[]")).let { a -> (0 until a.length()).map { decodeFolder(a.getJSONObject(it)) } }
+    }.getOrDefault(emptyList())
+    private fun putFolders(key: String, value: List<FolderRef>) =
+        sp.edit { putString(key, JSONArray().apply { value.forEach { put(encodeFolder(it)) } }.toString()) }
     private fun encodeFolder(f: FolderRef) = JSONObject().put("id", f.id).put("name", f.name).putOpt("drive", f.driveId)
     private fun decodeFolder(o: JSONObject) = FolderRef(o.getString("id"), o.getString("name"), o.optString("drive").ifEmpty { null })
 }

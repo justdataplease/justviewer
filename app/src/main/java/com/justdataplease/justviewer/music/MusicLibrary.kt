@@ -61,12 +61,27 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
     private val songs = ArrayList<Song>()
     private val ranges = HashMap<String, IntRange>()
     private val direct = HashMap<String, IntRange>()
+    /** The names of each folder and those above it, without the root's. */
+    private val places = HashMap<String, String>()
     private val children = index.folders.values.groupBy { it.parentId }.mapValues { it.value.sortedWith(folderOrder) }
     val root get() = index.root
 
     fun playlist(id: String): List<Song> = ranges[id]?.let { songs.subList(it.first, it.last + 1) }.orEmpty()
     fun tracks(id: String): List<Song> = direct[id]?.let { songs.subList(it.first, it.last + 1) }.orEmpty()
     fun folders(id: String) = children[id].orEmpty()
+
+    /** Every folder that holds tracks itself. */
+    val albums: List<DriveFolder> by lazy { index.folders.values.filter { it.id in direct }.sortedWith(folderOrder) }
+
+    /** Tracks whose title, artist, album, file name or folders have all the words of [query]. */
+    fun search(query: String, tags: Map<String, Tags>): List<Song> {
+        val words = query.trim().split(' ').filter { it.isNotEmpty() }
+        return songs.filter { song ->
+            val t = tags[song.file.key]
+            val texts = listOfNotNull(song.file.name, t?.title, t?.artist, t?.album, places[song.file.folderId])
+            words.all { word -> texts.any { it.contains(word, true) } }
+        }
+    }
 
     fun path(id: String): List<FolderRef> {
         val result = mutableListOf<FolderRef>()
@@ -81,8 +96,9 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
     init {
         val files = index.files.distinctBy { it.id }.groupBy { it.folderId }
         val visited = hashSetOf<String>()
-        fun visit(id: String, inherited: MusicFile?) {
+        fun visit(id: String, inherited: MusicFile?, place: String) {
             if (!visited.add(id)) return
+            places[id] = place
             val start = songs.size
             val here = files[id].orEmpty().sortedBy { it.name.lowercase() }
             val pictures = here.filter { it.kind == MusicFile.Kind.Cover }
@@ -114,10 +130,10 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
                 songs += Song(file, art[stem] ?: fallback ?: inherited, text)
             }
             if (start < songs.size) direct[id] = start until songs.size
-            folders(id).forEach { visit(it.id, common ?: inherited) }
+            folders(id).forEach { visit(it.id, common ?: inherited, "$place/${it.name}") }
             if (start < songs.size) ranges[id] = start until songs.size
         }
-        visit(root.id, null)
+        visit(root.id, null, "")
     }
 
     companion object {

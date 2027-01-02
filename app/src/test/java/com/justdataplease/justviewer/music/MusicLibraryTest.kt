@@ -51,6 +51,27 @@ class MusicLibraryTest {
         assertEquals(5, library.playlist("root").size)
     }
 
+    @Test fun albumsAreTheFoldersThatHoldTracks() {
+        val library = MusicLibrary(index, emptyMap())
+        // "Group" only has folders and "Empty" only a picture.
+        assertEquals(listOf("one", "two", "root", "other"), library.albums.map { it.id })
+        assertTrue(library.albums.all { library.tracks(it.id).isNotEmpty() })
+    }
+
+    @Test fun searchNeedsEveryWordSomewhere() {
+        val library = MusicLibrary(index, emptyMap())
+        val tags = mapOf(file("other", "End.m4a").key to Tags("Goodbye", "Étoile Noire", "Last Days"))
+        fun found(query: String) = library.search(query, tags).map { it.file.id }
+        assertEquals(listOf("one/2. Song.flac", "two/2. Song.flac"), found("song"))
+        assertEquals(listOf("other/End.m4a"), found("  noire  GOODBYE "))
+        // The folder's name counts too, also together with the file's.
+        assertEquals(listOf("one/10. Finale.ogg"), found("album finale"))
+        assertTrue(found("goodbye finale").isEmpty())
+        // So do the folders above it, but not the one all music is in.
+        assertEquals(3, found("group").size)
+        assertTrue(found("music").isEmpty())
+    }
+
     @Test fun matchSidecarsByStemInTheirFolderAndInheritCommonCovers() {
         val library = MusicLibrary(index, emptyMap())
         val first = library.playlist("one")

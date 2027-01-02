@@ -27,9 +27,11 @@ android {
         applicationId = "com.justdataplease.justviewer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.8.0"
+        versionCode = 14
+        versionName = "0.9.0"
         buildConfigField("String", "DRIVE_API_KEY", "\"$driveApiKey\"")
+        // Phones. The translation library would add some 7 MB for each of the two PC processors.
+        ndk.abiFilters += listOf("arm64-v8a", "armeabi-v7a")
     }
 
     // Google ties Drive access to the signing certificate, so debug builds use the suite's shared debug key
@@ -62,6 +64,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // Compressed in the APK: the download is half the size.
+    packaging.jniLibs.useLegacyPackaging = true
     buildFeatures {
         compose = true
         buildConfig = true
@@ -95,6 +99,9 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     // Reads dates, camera details and embedded thumbnails from the first bytes of Cloud Storage JPEGs.
     implementation(libs.androidx.exifinterface)
+    // Translates lyrics on the phone, without a key or an account.
+    implementation(libs.mlkit.translate)
+    implementation(libs.mlkit.language.id)
     testImplementation(libs.junit)
     testImplementation(libs.json)
 }

@@ -37,6 +37,8 @@ suspend fun scanLocal(resolver: ContentResolver, tree: Uri, progress: (Int) -> U
                 val id = it.getString(0) ?: continue
                 if (!seen.add(id)) continue
                 val fileName = it.getString(1) ?: continue
+                // Android makes this one itself, for its own covers.
+                if (fileName == ".thumbnails") continue
                 val mime = it.getString(2).orEmpty()
                 if (mime == Document.MIME_TYPE_DIR) {
                     folders[id] = DriveFolder(id, fileName, folder)

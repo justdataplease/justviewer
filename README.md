@@ -17,7 +17,9 @@ Part of the justdataplease Android suite (graphite and coral, Albert Sans).
 ## What it does
 
 Two buttons, **Images** and **Music**, stay at the bottom of the screen (at the side when the phone is turned). Each
-section stays where you left it, and the app opens on the one used last. Images holds Photos, Albums and Search.
+section stays where you left it, and the app opens on the one used last. Images holds Photos, Albums and Search; Music
+holds Folders, Albums and Search. In both, the folder's name at the top opens the recent folders, and pulling down checks
+for changes.
 
 - **Timeline** of every photo and video in the chosen folder and its subfolders, newest first, with Today / Yesterday / day
   headers. Pinch to switch between 2, 3, 4, 6 and 9 columns (6 and 9 group by month).
@@ -62,12 +64,16 @@ The library stays on the phone and opens from there. The first read lists the wh
 
 Tap **Music** at the bottom of the screen. Choose **This device**, **Google Drive**,
 **Cloud Storage** or **Shared link**. The device option uses Android's folder picker and needs no Google account.
+The last six folders are in the menu under the folder's name. Each keeps its list on the phone, so going back to one
+shows it at once and only checks for changes.
 When browsing cloud folders from the gallery, **Use this folder for music** works directly from the picker.
 
-- Tap a folder to see its immediate subfolders and tracks. Use **Back** to go up one level or tap a folder in the
-  path to return to it. Tap a track to play from that point in the current folder.
-- **Play all** and **Shuffle** include every track in the current folder and its subfolders. Search checks filenames
-  and saved titles, artists and albums throughout that folder. Playback from search uses only the matching tracks.
+- **Folders**: tap a folder to see its immediate subfolders and tracks. Use **Back** to return or tap a folder in the
+  path to go up to it. Tap a track to play from that point in the current folder.
+- **Albums**: every folder that holds tracks, with its cover.
+- **Play all** and **Shuffle** include every track in the current folder and its subfolders. **Search** checks filenames,
+  folder names and saved titles, artists and albums in all of the music; every word has to match. Playback from search
+  uses only the matching tracks.
 - **Next** skips a track. **Pause** keeps your place. **Stop** ends playback and clears the queue. These controls
   are available in both the mini player and **Now playing**. Tap the mini player for seeking, repeat, lyrics and
   the queue. Playback continues with the screen locked. The app periodically saves your position and restores
@@ -76,18 +82,39 @@ When browsing cloud folders from the gallery, **Use this folder for music** work
   Subfolders can inherit a parent cover. The player also reads embedded album art.
 - Put UTF-8 lyrics next to a track with the same base name, such as `01 Song.mp3` and `01 Song.lrc`.
   LRC, SRT, WebVTT and plain TXT work. **Now playing** opens with the lyrics, and the button at the top switches
-  between lyrics and cover. To open with the cover, turn off **Always show lyrics** in Settings. Timed lyrics follow the song and keep the screen on. Scroll to read ahead, and they follow
-  again after ten seconds. Tap a timed line to seek.
+  between lyrics and cover. To open with the cover, turn off **Always show lyrics** in Settings. Timed lyrics follow the
+  song and keep the screen on. Scroll to read ahead, and they follow again after ten seconds. Tap a timed line to seek.
+- **Translate with Google**, beside the lyrics button and in Settings, puts an English or Greek translation under each
+  line (see *Translated lyrics*).
 - Refresh checks for changed files, in Drive only for the changes (see *What a check loads*). A song keeps its tags and
   its cached sound until the sound itself changes. Tracks show filenames immediately. The app reads missing tags for visible tracks
-  in the background. A slow or unreadable track keeps its filename. For Drive and Cloud Storage, **Read cloud tags**
-  uses up to 256 KiB of audio per visible track on unmetered connections. Disable it in the music folder menu
+  in the background. A slow or unreadable track keeps its filename. For Drive and Cloud Storage, **Read track details**
+  uses up to 256 KiB of audio per visible track on unmetered connections. Turn it off in Settings
   to read cloud tags only during playback.
 - The app saves the index and tags. A 128 MiB image cache holds covers and a separate 512 MiB cache holds recently
   streamed audio and lyrics.
   Android can reclaim cache space, and an uncached part of a track still needs a connection.
-  **Change music folder → Forget folder and clear music cache** stops playback, releases device access and clears
-  the music index, queue, tags, covers and cached audio. Disconnect also clears the gallery and photo cache.
+  **Choose another folder → Forget all folders and clear the music cache** stops playback, releases device access and clears
+  the lists, queue, tags, covers and cached audio. Disconnect also clears the gallery and photo cache.
+
+## Translated lyrics
+
+Google Translate powers the translation, through [ML Kit](https://developers.google.com/ml-kit/language/translation),
+Google's free translator for apps ([Cloud Translation](https://cloud.google.com/translate) is its online sister). It is a
+machine translation made for simple texts, so expect the meaning of a line, not poetry.
+
+- It runs on the phone: the lyrics are sent nowhere, there is no key or account, and it works offline. ML Kit does send
+  Google usage figures, such as the languages and how long it took.
+- Each language needs one download of about 35 MB (45 MB on the phone), and the player asks first. English is built in.
+  Translating between two other languages, such as Spanish to Greek, goes through English and needs both.
+  Settings → On this phone removes them.
+- The language of the lyrics is recognised. In a song with Greek and other lines, only the lines not in your language are
+  translated. Greek written in Latin letters can't be translated.
+- ML Kit starts with the first translation, not with the app. Translations of the last 50 songs stay in memory until the app
+  closes. They aren't saved, as Google's terms are against keeping copies.
+
+Chrome's own Translator API isn't open to apps: Android's WebView has it switched off. The addresses that Chrome and other
+tools use behind the scenes are closed to apps by Google's terms.
 
 ## Google sign-in
 
@@ -114,6 +141,9 @@ Release signing reads `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `AND
 ./gradlew :app:assembleRelease :app:bundleRelease
 ```
 
+The translation library takes most of the APK. The app is built for the two phone processors only (`arm64-v8a`,
+`armeabi-v7a`); an x86 emulator needs an image that runs ARM apps, as Google's do since Android 11.
+
 ### Sample library
 
 Without a Google account, the debug build's welcome screen offers **Try with sample photos**: about 300 generated
@@ -127,7 +157,7 @@ pictures in folders, drawn on the phone. Any build opens it with
 | `app/src/main/java/.../drive` | Drive REST client, authorization, folder scan |
 | `app/src/main/java/.../gcs` | Cloud Storage JSON API client, paths, previews and EXIF reading |
 | `app/src/main/java/.../data` | Model, date-taken rules, grouping, albums, search, on-phone cache |
-| `app/src/main/java/.../music` | Folder playlists, track metadata, lyrics, saved queue and Media3 playback service |
+| `app/src/main/java/.../music` | Folder playlists, track metadata, lyrics and their translation, saved queue and Media3 playback service |
 | `app/src/main/java/.../ui` | Compose screens: grid, viewer, albums, search, folder picker, settings |
 | `app/src/main/java/.../demo` | The generated sample library |
 | `app/oauth` | The Android OAuth client files from Google Cloud (ids only, no secrets; nothing reads them) |

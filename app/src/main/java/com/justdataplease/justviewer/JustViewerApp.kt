@@ -3,6 +3,7 @@ package com.justdataplease.justviewer
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
@@ -83,6 +84,9 @@ class Services(context: Context) {
 
 /** Wi-Fi or another connection that isn't counted; asked again before every extra read, as people leave the house. */
 val Context.unmetered: Boolean get() = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false
+
+val Context.online: Boolean get() = getSystemService(ConnectivityManager::class.java)
+    ?.run { getNetworkCapabilities(activeNetwork) }?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
 val Context.services: Services get() = (applicationContext as JustViewerApp).services
 

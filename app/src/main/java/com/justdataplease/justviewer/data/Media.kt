@@ -69,6 +69,8 @@ const val GCP_PROJECT = "gcp:"
  */
 data class FolderRef(val id: String, val name: String, val driveId: String? = null) {
     val isGcs: Boolean get() = id.startsWith(GCS)
+    /** A folder on the phone, for music. */
+    val isDevice: Boolean get() = id.startsWith("content://")
     val isProject: Boolean get() = id.startsWith(GCP_PROJECT)
 }
 

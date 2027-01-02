@@ -47,6 +47,7 @@ import com.justdataplease.justviewer.ui.AlbumScreen
 import com.justdataplease.justviewer.ui.ColorSchemeAccent
 import com.justdataplease.justviewer.ui.FolderPickerScreen
 import com.justdataplease.justviewer.ui.HomeScreen
+import com.justdataplease.justviewer.ui.MusicFolderScreen
 import com.justdataplease.justviewer.ui.MusicScreen
 import com.justdataplease.justviewer.ui.NowPlaying
 import com.justdataplease.justviewer.music.OPEN_MUSIC
@@ -93,10 +94,11 @@ private fun Screen(vm: AppViewModel, route: Route, onExit: () -> Unit) = when (r
     Route.Home -> HomeScreen(vm)
     is Route.Picker -> FolderPickerScreen(vm, route.firstRun, route.cloudStorage, route.music) { if (!vm.back()) onExit() }
     Route.Music -> MusicScreen(vm)
-    Route.NowPlaying -> NowPlaying(vm.music, vm.showLyrics) { vm.back() }
+    is Route.MusicFolder -> MusicFolderScreen(vm, route)
+    Route.NowPlaying -> NowPlaying(vm) { vm.back() }
     is Route.AlbumView -> AlbumScreen(vm, route)
     Route.Settings -> SettingsScreen(vm)
-    Route.SharedLink -> SharedLinkScreen(vm)
+    is Route.SharedLink -> SharedLinkScreen(vm)
     Route.OwnProject -> OwnProjectScreen(vm)
     is Route.Viewer -> ViewerScreen(vm, route) { vm.closeViewer(it) }
 }
@@ -134,14 +136,14 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         val route = vm.route
         // Images and Music stay in place in both sections, beside them on a phone held sideways. A photo, the player,
         // Settings and the pickers get the whole screen.
-        val sections = vm.routes.size == 1 || route is Route.AlbumView
+        val sections = vm.routes.size == 1 || route is Route.AlbumView || route is Route.MusicFolder
         val side = LocalConfiguration.current.screenHeightDp < 480
         val insets = WindowInsets.navigationBars.only(if (side) WindowInsetsSides.Start else WindowInsetsSides.Bottom)
         Row {
             if (sections && side) SectionRail(vm)
             Column(Modifier.weight(1f)) {
                 Box(Modifier.weight(1f).then(if (sections) Modifier.consumeWindowInsets(insets) else Modifier)) {
-                    key(vm.musicOpen, vm.routes.size, route::class) { Screen(vm, route, onExit) }
+                    key(vm.musicOpen, vm.routes.size, (route as? Route.MusicFolder)?.id ?: route::class) { Screen(vm, route, onExit) }
                 }
                 if (sections && !side) SectionBar(vm)
             }
