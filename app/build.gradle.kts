@@ -27,8 +27,8 @@ android {
         applicationId = "com.justdataplease.justviewer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.9.0"
+        versionCode = 15
+        versionName = "0.9.1"
         buildConfigField("String", "DRIVE_API_KEY", "\"$driveApiKey\"")
         // Phones. The translation library would add some 7 MB for each of the two PC processors.
         ndk.abiFilters += listOf("arm64-v8a", "armeabi-v7a")

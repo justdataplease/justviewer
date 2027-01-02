@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 (versionCode 15), 2 January 2027
+
+- Lyrics use a translation that is beside the song: `01 Song.en.lrc` or `01 Song.el.lrc`, the same file as `01 Song.lrc`
+  with only the words translated. It shows instead of Google's and needs no download. The format is in
+  `docs/LYRICS-TRANSLATIONS.md`.
+
 ## 0.9.0 (versionCode 14), 2 January 2027
 
 Music looks and works like Images:

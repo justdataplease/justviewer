@@ -45,7 +45,11 @@ data class Tags(
     val embeddedCover: Boolean = false,
 )
 
-data class Song(val file: MusicFile, val cover: MusicFile?, val lyrics: MusicFile?)
+/** [translations] of the [lyrics] by language code, from files beside the track; see docs/LYRICS-TRANSLATIONS.md. */
+data class Song(
+    val file: MusicFile, val cover: MusicFile?, val lyrics: MusicFile?,
+    val translations: Map<String, MusicFile> = emptyMap(),
+)
 
 data class MusicIndex(
     val root: FolderRef,
@@ -110,11 +114,14 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
                 audio.any { it.stem.equals(pic.stem, true) }
             }
             val texts = HashMap<String, MusicFile>()
-            val translations = HashMap<String, MusicFile>()
+            val translations = HashMap<String, MutableMap<String, MusicFile>>()
             here.filter { it.kind == MusicFile.Kind.Lyrics }.sortedBy { MusicFile.lyrics.indexOf(it.extension) }.forEach {
                 val stem = it.stem.lowercase()
                 texts.putIfAbsent(stem, it)
-                if (language.matches(stem.substringAfterLast('.', ""))) translations.putIfAbsent(stem.substringBeforeLast('.'), it)
+                val code = stem.substringAfterLast('.', "")
+                // "gr" is the country, but many write it for the language.
+                if (language.matches(code)) translations.getOrPut(stem.substringBeforeLast('.')) { LinkedHashMap() }
+                    .putIfAbsent(if (code == "gr") "el" else code.substringBefore('-'), it)
             }
             // Tags give the order only on a whole album. In a playlist folder they number the tracks of other albums, and
             // tracks not read yet would go before or after the rest.
@@ -126,8 +133,9 @@ class MusicLibrary(val index: MusicIndex, tags: Map<String, Tags>) {
                 .thenBy { it.name.lowercase() }.thenBy { it.id }
             for (file in audio.sortedWith(order)) {
                 val stem = file.stem.lowercase()
-                val text = texts[stem] ?: translations[stem]
-                songs += Song(file, art[stem] ?: fallback ?: inherited, text)
+                val inLanguages = translations[stem].orEmpty()
+                val text = texts[stem] ?: inLanguages.values.firstOrNull()
+                songs += Song(file, art[stem] ?: fallback ?: inherited, text, inLanguages.filterValues { it != text })
             }
             if (start < songs.size) direct[id] = start until songs.size
             folders(id).forEach { visit(it.id, common ?: inherited, "$place/${it.name}") }

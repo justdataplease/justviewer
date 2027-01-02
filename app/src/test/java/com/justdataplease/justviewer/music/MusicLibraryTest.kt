@@ -85,6 +85,20 @@ class MusicLibraryTest {
         assertNull(library.playlist("other").first().cover)
     }
 
+    @Test fun translationsBesideATrackAreFoundByLanguage() {
+        fun song(vararg names: String) =
+            MusicLibrary(MusicIndex(root, folders, names.map { file("one", it) }, 123), emptyMap()).playlist("one").single()
+        val both = song("A.mp3", "A.lrc", "A.en.lrc", "A.en.txt", "a.EL.lrc", "A.cover.txt", "B.en.lrc")
+        assertEquals("A.lrc", both.lyrics?.name)
+        assertEquals(mapOf("en" to "A.en.lrc", "el" to "a.EL.lrc"), both.translations.mapValues { it.value.name })
+        assertEquals(setOf("el", "en"), song("A.mp3", "A.lrc", "A.gr.lrc", "A.en-US.lrc").translations.keys)
+        // Without lyrics of its own, the first language stands in for them, and isn't its own translation.
+        val alone = song("A.mp3", "A.el.lrc", "A.en.lrc")
+        assertEquals("A.el.lrc", alone.lyrics?.name)
+        assertEquals(setOf("en"), alone.translations.keys)
+        assertTrue(song("A.mp3", "A.lrc").translations.isEmpty())
+    }
+
     @Test fun playlistFolderKeepsItsOwnOrderOnceTagsAreKnown() {
         val names = listOf("001 - A.mp3", "002 - B.mp3", "003 - C.mp3")
         val mix = MusicIndex(root, folders, names.map { file("one", it) }, 123)
@@ -189,5 +203,25 @@ class MusicLibraryTest {
         assertEquals(listOf("One", "two", "", "Three"), plain.map { it.text })
         assertTrue(plain.all { it.start == null })
         assertTrue(Lyrics.parse(" \r\n\r\n").isEmpty())
+    }
+
+    @Test fun aTranslationFileGoesUnderTheLinesWithTheSameTime() {
+        fun under(lyrics: String, translation: String) = Lyrics.under(Lyrics.parse(lyrics), Lyrics.parse(translation))
+        val song = "[00:01.00][00:09.00]Ήλιε μου\n[00:03.00]Oh yeah\n[00:05.00]Έλα\n[00:05.00]Πάμε"
+        assertEquals(listOf("My sun", null, "Come", "Let's go", "My sun"),
+            under(song, "[00:01.00][00:09.00]My sun\n[00:03.00]Oh yeah\n[00:05.00]Come\n[00:05.00]Let's go"))
+        // A line that is missing leaves only its own place empty.
+        assertEquals(listOf("My sun", null, "Come", null, null), under(song, "[00:05.00]Come\n[00:01.000]My sun"))
+        // Another version of the song, and a file that was never translated.
+        assertNull(under(song, "[00:02.00]My sun\n[00:04.00]Come"))
+        assertNull(under(song, song))
+        assertNull(under(song, "My sun\nOh yeah\nCome\nLet's go\nMy sun"))
+        assertNull(under(song, ""))
+    }
+
+    @Test fun aPlainTranslationNeedsTheSameLines() {
+        fun under(lyrics: String, translation: String) = Lyrics.under(Lyrics.parse(lyrics), Lyrics.parse(translation))
+        assertEquals(listOf("One", null, "Two"), under("Ένα\n\nΔύο", "One\n\nTwo\n"))
+        assertNull(under("Ένα\n\nΔύο", "One\nTwo"))
     }
 }

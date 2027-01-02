@@ -39,6 +39,17 @@ object Lyrics {
         else raw.removePrefix("\uFEFF").trim().ifEmpty { return emptyList() }.lines().map { LyricLine(null, null, it.trim()) }
     }
 
+    /**
+     * What goes under each of [lines] from a file with their [translation]: the line with the same time, or in plain lyrics
+     * the one at the same place. Null when the file doesn't belong to these lyrics.
+     */
+    fun under(lines: List<LyricLine>, translation: List<LyricLine>): List<String?>? {
+        if (lines.firstOrNull()?.start == null && lines.size != translation.size) return null
+        val left = translation.groupBy({ it.start }, { it.text }).mapValues { ArrayDeque(it.value) }
+        return lines.map { line -> left[line.start]?.removeFirstOrNull()?.takeUnless { it.isEmpty() || it.equals(line.text, ignoreCase = true) } }
+            .takeIf { found -> found.any { it != null } }
+    }
+
     fun active(lines: List<LyricLine>, position: Long): Int =
         lines.indexOfLast { it.start != null && it.start <= position && (it.end == null || position < it.end) }
 }

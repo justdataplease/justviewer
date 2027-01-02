@@ -94,7 +94,7 @@ internal fun NowPlaying(vm: AppViewModel, collapse: () -> Unit) {
             val wide = maxWidth > maxHeight
             val media: @Composable (Modifier) -> Unit = { modifier ->
                 Box(modifier.padding(20.dp), contentAlignment = Alignment.Center) {
-                    if (lyrics != null) LyricsView(music, lyrics, vm.lyricsIn, position, lines, follow) {
+                    if (lyrics != null) LyricsView(music, lyrics, song.translations[vm.lyricsIn?.code], vm.lyricsIn, position, lines, follow) {
                         player.seek(it)
                         position = it
                     }
@@ -188,7 +188,7 @@ internal fun TranslateMenu(vm: AppViewModel, open: Boolean, close: () -> Unit) =
 
 @Composable
 private fun LyricsView(
-    music: MusicState, file: MusicFile, language: LyricsIn?, position: Long,
+    music: MusicState, file: MusicFile, translation: MusicFile?, language: LyricsIn?, position: Long,
     state: LazyListState, following: MutableState<Boolean>, onSeek: (Long) -> Unit,
 ) {
     val player = music.playback
@@ -204,12 +204,22 @@ private fun LyricsView(
         }
     }
     val text = lines
+    // From the file with the translation, which goes before Google's.
+    var own by remember(file, translation) { mutableStateOf<List<String?>?>(null) }
     var translated by remember(file, language) { mutableStateOf<Translated?>(null) }
     // Apart from it: the lines stay while another language of the song waits for its download.
     var other by remember(file, language) { mutableStateOf(emptyMap<String, String>()) }
     var tries by remember(file, language) { mutableIntStateOf(0) }
-    LaunchedEffect(file, language, text, tries) {
+    LaunchedEffect(file, translation, language, text, tries) {
         if (language == null || text.isNullOrEmpty()) return@LaunchedEffect
+        if (translation != null) try {
+            own = Lyrics.under(text, player.sources.lyrics(translation))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Google's is there when the file can't be read.
+        }
+        if (own != null) return@LaunchedEffect
         // The line being sung comes first.
         val from = Lyrics.active(text, player.position()).coerceAtLeast(0)
         music.translator.translate(file, text.drop(from) + text.take(from), language).collect {
@@ -255,13 +265,13 @@ private fun LyricsView(
                         }
                         Column(Modifier.fillMaxWidth().then(tap).then(now).padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(line.text, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge, color = color)
-                            val under = remember(line, other) { LyricsTranslator.under(line.text, other) }
+                            val under = remember(line, other, own) { own.let { if (it != null) it.getOrNull(index) else LyricsTranslator.under(line.text, other) } }
                             if (under != null && language != null) Text(under, textAlign = TextAlign.Center, color = color,
                                 style = MaterialTheme.typography.bodyLarge.copy(localeList = LocaleList(language.code)))
                         }
                     }
                 }
-                if (language != null) TranslationStatus(translated, other.isNotEmpty(), language) { needed ->
+                if (language != null && own == null) TranslationStatus(translated, other.isNotEmpty(), language) { needed ->
                     music.translator.allow(needed)
                     tries++
                 }

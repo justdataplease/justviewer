@@ -99,9 +99,14 @@ When browsing cloud folders from the gallery, **Use this folder for music** work
 
 ## Translated lyrics
 
-Google Translate powers the translation, through [ML Kit](https://developers.google.com/ml-kit/language/translation),
-Google's free translator for apps ([Cloud Translation](https://cloud.google.com/translate) is its online sister). It is a
-machine translation made for simple texts, so expect the meaning of a line, not poetry.
+A translation beside the song goes first: `01 Song.en.lrc` or `01 Song.el.lrc` next to `01 Song.lrc`, the same file with
+only the words translated. The app shows it when English or Greek is chosen, and Google's translator isn't used for that
+song. [docs/LYRICS-TRANSLATIONS.md](docs/LYRICS-TRANSLATIONS.md) has the format.
+
+For every other song, Google Translate powers the translation, through
+[ML Kit](https://developers.google.com/ml-kit/language/translation), Google's free translator for apps
+([Cloud Translation](https://cloud.google.com/translate) is its online sister). It is a machine translation made for simple
+texts, so expect the meaning of a line, not poetry.
 
 - It runs on the phone: the lyrics are sent nowhere, there is no key or account, and it works offline. ML Kit does send
   Google usage figures, such as the languages and how long it took.
